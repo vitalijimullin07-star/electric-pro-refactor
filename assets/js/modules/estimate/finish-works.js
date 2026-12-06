@@ -48,6 +48,8 @@
     { id: "sw3", group: "mech", name: "Установка выключателя 3-клавишного", unit: "шт", on: true },
     { id: "pass", group: "mech", name: "Установка выключателя проходного", unit: "шт", on: true },
     { id: "cross", group: "mech", name: "Установка выключателя перекрёстного", unit: "шт", on: true },
+    { id: "zigbee", group: "mech", name: "Установка кнопки Zigbee", unit: "шт", on: true },
+    { id: "relay", group: "mech", name: "Установка реле Zigbee", unit: "шт", on: true },
     { id: "dimmer", group: "mech", name: "Установка диммера", unit: "шт", on: true },
     { id: "internet", group: "mech", name: "Установка розетки интернет RJ45", unit: "шт", on: true },
     { id: "tv", group: "mech", name: "Установка розетки ТВ", unit: "шт", on: true },
@@ -158,6 +160,7 @@
         return sk === "ip44" ? "socketip" : sk === "usb" ? "socketusb" : sk === "smart" ? "socketsmart" : "socket";
       }
       case "switch": return swId(el.keys, el.swKind);
+      case "zigbee": case "relay": return el.type;
       case "internet": return "internet";
       case "tv": return "tv";
       case "light": {

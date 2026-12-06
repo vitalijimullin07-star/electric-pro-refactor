@@ -415,7 +415,7 @@
      без подложки и без меток. */
   const CAT_TYPES = new Set(["socket", "switch", "light", "bra", "track", "ac", "warmfloor", "internet", "tv",
     "camera", "sensor", "leak", "intercom", "pir", "lux", "output", "output24", "output3", "heater", "towel", "waterheat", "flowheat", "eboiler", "pump", "supply", "evcharge", "fan",
-    "wifiap", "callpanel", "elock", "valve", "leakbtn", "radiorx", "alarm", "siren", "leakout"]);
+    "wifiap", "callpanel", "elock", "valve", "leakbtn", "radiorx", "alarm", "siren", "leakout", "zigbee", "relay"]);
   function drawCatalogEl(grp, elem, cx, cy, k, sw, col, opts) {
     const t = elem.type;
     if (!CAT_TYPES.has(t)) return false;
@@ -433,7 +433,15 @@
     const kd = EP.Plan.Geometry.elKind ? EP.Plan.Geometry.elKind(elem) : (elem.kind || "");
     const volts = () => { const nd = EP.Plan.Geometry.devNeed && EP.Plan.Geometry.devNeed(elem); return nd && nd.poles === 3 ? "380 В" : "220 В"; };
     const zig = (x0, x1, y, h) => { const n = 5, dx = (x1 - x0) / n; let d = `M ${x0} ${y}`; for (let i = 0; i < n; i++) d += ` L ${x0 + dx * (i + 0.5)} ${y + (i % 2 ? h : -h)} L ${x0 + dx * (i + 1)} ${y}`; add("path", { d }); };
-    if (t === "socket" || (t === "output3" && elem.threeKind === "socket")) {
+    if (t === "zigbee") {
+      frame(s, s); frame(s - 2 * k, s - 2 * k); txt(0, 0, "К", 8 * k);
+      tag(elem.kind === "mains" ? "220 В" : "Батарейка");
+    } else if (t === "relay") {
+      const atLight = !elem.wallId && (elem.params || {}).position !== "manual";
+      if (atLight) add("rect", { x: -13 * k, y: -12 * k, width: 26 * k, height: 24 * k, rx: 1.6 * k });
+      else frame(10 * k, 6 * k);
+      if (!atLight) txt(0, 0, "Р", 8 * k);
+    } else if (t === "socket" || (t === "output3" && elem.threeKind === "socket")) {
       frame(s, s); dot(-3 * k, 0); dot(3 * k, 0);
       if (t === "output3") tag("380 В");
       else tag(({ ip44: "IP44", usb: "USB-C", smart: "Zigbee", ups: "ИБП" })[kd] || "");
@@ -1479,6 +1487,7 @@
       const qfOn = labelsOn && lodQf && !!elem.circuitId && (qfEach || qfOne.has(elem.id) || elem.id === selId);
       const eBase = JSON.stringify([elem, cx, cy, rot, elem.id === selId, bad.has(elem.id),
         gost, design, catalog, qfOn, lodDims, cc0 ? [cc0.color, cc0.name] : null,
+        elem.type === "zigbee" || elem.type === "relay" ? G.zigbeeLabel(project, elem) : null,
         layerColor2(elem.layer), circDim(elem.circuitId), montage, real]);
       const eSig = eBase + "|" + k;
       const eCached = nc.els.get(elem.id);
@@ -1638,9 +1647,10 @@
         // РОЗЕТКА 3ф (elem.threeKind==="socket") — рисуем как обычный прибор, не хвостик
         const tailFree = !elem.wallId && (elem.type === "output" || elem.type === "output24"
           || (elem.type === "output3" && elem.threeKind !== "socket"));
-        const drewGost = !realThis && gost && drawGostEl(grp, elem, cx, cy, rot, dp, k, sw, colEl);
-        const drewDesign = !realThis && !drewGost && !tailFree && design && drawDesignEl(grp, elem, pt, cx, cy, k, sw, colEl, (TY[elem.type] || {}).glyph || "?");
-        const drewCat = !realThis && !drewGost && !drewDesign && catalog && drawCatalogEl(grp, elem, cx, cy, k, sw, colEl);
+        const controlSymbol = elem.type === "zigbee" || elem.type === "relay";
+        const drewGost = !controlSymbol && !realThis && gost && drawGostEl(grp, elem, cx, cy, rot, dp, k, sw, colEl);
+        const drewDesign = !controlSymbol && !realThis && !drewGost && !tailFree && design && drawDesignEl(grp, elem, pt, cx, cy, k, sw, colEl, (TY[elem.type] || {}).glyph || "?");
+        const drewCat = !realThis && !drewGost && !drewDesign && (catalog || controlSymbol) && drawCatalogEl(grp, elem, cx, cy, k, sw, colEl);
         // Свободный (потолочный) «Вывод»/«Вывод 24В» — ВСЕГДА «хвостик»: точка + короткий
         // волнистый конец провода, независимо от стиля значков (просьба пользователя:
         // «возможность с потолка вывода 24в в виде хвостика»). Раньше хвостик рисовался
@@ -1690,6 +1700,10 @@
         const ho = elem.hOff || { x: 0, y: 0 };
         grp.appendChild(el("text", { x: cx + (ho.x || 0), y: cy + below + 7 * k + (ho.y || 0), "font-size": 8.5 * k, "text-anchor": "middle", "dominant-baseline": "central", class: "ep-plan-hlabel" }, "h=" + Math.round(elem.height)));
       }
+      if (elem.type === "zigbee" || elem.type === "relay") {
+        grp.appendChild(el("text", { x: cx + 15 * k, y: cy + 3 * k, "font-size": 8 * k,
+          "text-anchor": "start", class: "ep-plan-hlabel" }, G.zigbeeLabel(project, elem)));
+      }
       if (circDim(elem.circuitId)) grp.setAttribute("opacity", DIM_OP); // solo другой линии — приглушить точку
       g.appendChild(grp);
     });
@@ -1714,7 +1728,7 @@
         // (просьба пользователя), поэтому и пунктир к цели тот же
         const TYr = (EP.Plan.Elements && EP.Plan.Elements.TYPES) || {};
         if (elem.type !== "switch" && !(TYr[elem.type] && TYr[elem.type].targets)) return;
-        if (linkRouted.has(elem.id) && selId !== elem.id
+        if (elem.type !== "zigbee" && linkRouted.has(elem.id) && selId !== elem.id
             && !(selId && (G.allTargetIds(elem).indexOf(selId) >= 0 || elem.chainNext === selId))) return;
         if (circHidden(elem.circuitId)) return; // связь скрытой линии не рисуем
         const a = G.elemDrawPoint(project, elem);
@@ -1740,7 +1754,7 @@
           // напрямую, как раньше (каждая клавиша решается по типу СВОЕЙ цели, так что
           // на многоклавишном выключателе одна клавиша может идти на 24В через щит,
           // а другая — прямо на свет 220В).
-          const targets = G.switchTargets(project, elem, ki);
+          const targets = elem.type === "zigbee" ? G.zigbeeRelays(project, elem) : G.switchTargets(project, elem, ki);
           let drewAny = false;
           targets.forEach((target) => {
             const b = target && G.elemDrawPoint(project, target);

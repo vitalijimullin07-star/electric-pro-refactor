@@ -266,6 +266,21 @@
       if (!tid && !auto) { issues.push({ id: e.id, msg: `${e.type === "pir" ? "Датчик движения" : "Датчик освещённости"}: не назначена лампа/подсветка.` }); badIds.add(e.id); }
     });
 
+    (p.elements || []).filter((e) => e.type === "zigbee").forEach((button) => {
+      const ids = G().allTargetIds(button);
+      if (!ids.length) {
+        issues.push({ id: button.id, msg: G().zigbeeLabel(p, button) + ": не назначен свет, реле не созданы." });
+        badIds.add(button.id);
+      }
+      ids.forEach((id) => {
+        const target = p.elements.find((e) => e.id === id);
+        if (target && G().zigbeeConflict(p, button, target)) {
+          issues.push({ id: target.id, msg: "Свет назначен кнопке Zigbee и другому управляющему устройству. Удали лишнее назначение перед построением трасс." });
+          badIds.add(target.id);
+        }
+      });
+    });
+
     // — БЫТОВАЯ ТЕХНИКА (p.appliances, kind:"appl") —
     // просьба пользователя: «по технике понятно какая нагрузка, и какой провод нужен».
     // Считаем по мощности прибора (plan-furniture.js needFor: ток → автомат → сечение) и
