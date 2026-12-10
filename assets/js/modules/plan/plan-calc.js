@@ -525,6 +525,10 @@
         else if (t === "socket" || t === "tv" || t === "internet" || t === "ac" || t === "sensor" || t === "leakbtn") { P(mat).std++; trAdd("podroz|std|" + mat, rn, 1); }
       };
       if (e2.type === "block") ((e2.params && e2.params.items) || []).forEach(addPost);
+      else if (e2.type === "zigbee" && e2.wallId &&
+          (e2.kind === "mains" || G2.zigbeeRelays(p, e2).some((r) => r.wallId === e2.wallId && r.offset === e2.offset))) {
+        P(mat).deep++; trAdd("podroz|deep|" + mat, rn, 1);
+      }
       else addPost(e2.type);
       // ТВ/интернет в блоке: у каждого поста свой кабель к роутеру — и своя слаботочная
       // штроба к этому посту (раньше ни кабеля, ни штробы — пакет 3 аудита цепей)

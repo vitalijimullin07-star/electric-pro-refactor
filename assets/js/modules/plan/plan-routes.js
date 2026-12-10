@@ -102,7 +102,7 @@
   // (кран, кнопка перекрытия, радиоприёмник) — тоже каждый своим кабелем.
   const STAR_LV = { internet: 1, tv: 1, camera: 1, wifiap: 1, callpanel: 1, elock: 1, valve: 1, leakbtn: 1, radiorx: 1, siren: 1, leakout: 1 };
   // своим кабелем: тип из списка выше или охранный извещатель с проводкой «своим кабелем»
-  const isStar = (el) => !!el && (!!STAR_LV[el.type] || G().alarmOwn(el));
+  const isStar = (el) => !!el && (el.type === "zigbee" || !!STAR_LV[el.type] || G().alarmOwn(el));
   // Посты блока со своим кабелем к роутеру (слой трассы) — см. buildBlockLvLegs
   const BLOCK_LV = { internet: "lv", tv: "tv" };
   // есть ли в блоке силовые посты (у блока только из ТВ/интернета своей силовой трассы нет)
@@ -123,7 +123,7 @@
   // слаботочный щит (аудит цепей, пакет 3). Датчик на слаботочной линии (умный дом) — как раньше.
   function isFeeder(p, el) {
     if (!el) return false;
-    if (el.type === "switch") return true;
+    if (el.type === "switch" || el.type === "relay") return true;
     if (el.type !== "pir" && el.type !== "lux") return false;
     return G().allTargetIds(el).length > 0 && !lvLine(p, el.circuitId, el);
   }
@@ -1795,7 +1795,17 @@
     if (G().polylineCrossings(p, pts, skip).length) return null;        // угол задел стену — по контуру
     return pts;
   }
+  // Соединение внутри одного подрозетника/у вывода: без обхода комнаты и двух спусков.
+  function localRelayHop(p, a, b) {
+    if (!a || !b) return false;
+    const relay = a.type === "relay" ? a : b.type === "relay" ? b : null;
+    const other = relay === a ? b : a;
+    if (!relay || (!G().allTargetIds(relay).includes(other.id) && (relay.params || {}).buttonId !== other.id)) return false;
+    const pa = G().elemPoint(p, a), pb = G().elemPoint(p, b);
+    return !!pa && !!pb && G().sameFloor(p, a, b) && dist(pa, pb) < 0.01 && Math.abs((a.height || 0) - (b.height || 0)) < 0.01;
+  }
   function buildPath(p, fromEl, a, target, circuitId, raw) {
+    if (localRelayHop(p, fromEl, target && target.el)) return [{ x: a.x, y: a.y }, { x: a.x, y: a.y }];
     const pts = buildPathRaw(p, fromEl, a, target, circuitId);
     if (raw || !pts || pts.length < 2) return pts;
     return dropCollinear(avoidShafts(p, clearOfWalls(p, orthoFix(pts)), circuitId));
@@ -2199,6 +2209,10 @@
         if (!out.has(t.id)) out.set(t.id, sw);
       });
     });
+    (fp.elements || []).filter((e) => e.type === "zigbee" && e.kind === "mains").forEach((button) => {
+      const relays = G().zigbeeRelays(p, button);
+      if (relays.length === 1 && localRelayHop(p, button, relays[0])) out.set(button.id, relays[0]);
+    });
     return out;
   }
   /* ЦЕПОЧКА ПРОХОДНЫХ/ПЕРЕКРЁСТНЫХ (el.chainNext): физически питание приходит ТОЛЬКО в
@@ -2480,6 +2494,8 @@
        «⚡ Построить», которая достраивает только новые точки). Цели РАЗНЫХ клавиш между
        собой не соединяются: это разные коммутируемые жилы. */
     const keyOfTarget = (sw, id) => {
+      // Питание кнопки берётся ДО контакта реле, отдельно от коммутируемого света.
+      if (sw.type === "relay" && (sw.params || {}).buttonId === id) return 1;
       for (let ki = 0; ki < 3; ki++) if (G().targetIdsOf(sw, ki).indexOf(id) >= 0) return ki;
       return 0;
     };
@@ -3814,7 +3830,8 @@
     const inSig = (p.elements || []).filter((e) => used.has(e.id) || isJunction(e));
     const els = inSig.map((e) => [e.id, e.type, e.wallId, e.offset, e.height,
       e.params && e.params.x, e.params && e.params.y, e.params && e.params.items, e.params && e.params.itemMeta, e.circuitId, e.layer,
-      e.targetIds, e.targetId, e.chainNext, e.keys, e.swKind, e.riserLink, e.floorId, e.beamSide, e.blockVert, e.entryPost, e.reveal, e.kind, e.wire]);
+      e.targetIds, e.targetId, e.chainNext, e.keys, e.swKind, e.riserLink, e.floorId, e.beamSide, e.blockVert, e.entryPost, e.reveal, e.kind, e.wire,
+      e.type === "zigbee" || e.type === "relay" ? e.params : null]);
     // линии — только те, на которых есть проложенные точки (и их место в списке: от него зависит
     // полоса трассы). Раньше в подписи были ВСЕ линии, и «+ линия» у ещё не проложенной точки
     // перестраивал заново все трассы проекта — хотя ни одна из них от новой линии не зависит
@@ -3836,7 +3853,7 @@
     } catch (e) { return String(Math.random()); }
   }
   function markInputs(p) { lastInSig = routeInputSig(p); }
-  const AUTOREBUILD_ON = { "elem-move": 1, "room-reshape": 1, "room-merge": 1, "room-move": 1, "wall-th": 1, "wall-mat": 1, "beam-move": 1, "beam-w": 1, "panel-move": 1, "panel-router": 1, "panel-neptun": 1, "panel-security": 1, "panel-trafo": 1, "opening-move": 1, "elem-target": 1, "riser-pair": 1, "circuit-panel": 1, "autoproject": 1, "guide-kinds": 1 };
+  const AUTOREBUILD_ON = { "elem-control": 1, "elem-move": 1, "room-reshape": 1, "room-merge": 1, "room-move": 1, "wall-th": 1, "wall-mat": 1, "beam-move": 1, "beam-w": 1, "panel-move": 1, "panel-router": 1, "panel-neptun": 1, "panel-security": 1, "panel-trafo": 1, "opening-move": 1, "elem-target": 1, "riser-pair": 1, "circuit-panel": 1, "autoproject": 1, "guide-kinds": 1 };
   let rebuilding = false;
   // ---- АВТОПЕРЕСТРОЙКА БЕЗ ФРИЗА: тяжёлый build() уходит в фоновый воркер ----
   // Замерено на стресс-проекте (30 комнат / 150 точек / 56 трасс) с эмуляцией слабого
@@ -4342,6 +4359,11 @@
   // surf — необязательная поверхность ЭТОГО хопа ("floor"/"ceiling"); без неё берётся
   // поверхность построенной трассы точки (surfaceOfEl), иначе настройки её группы слоёв
   function pointVert(p, el, surf) {
+    if (el) {
+      const own = (p.routes || []).find((r) => r.fromId === el.id);
+      const target = own && (p.elements || []).find((e) => e.id === own.toId);
+      if (own && localRelayHop(p, el, target) && G().polylineLen(own.points || []) < 0.01) return 0;
+    }
     // потолочная распайка — кабель приходит по потолку, штробы нет; коробка В СТЕНЕ — кабели к
     // ней спускаются с поверхности трассы, и штроба есть (аудит цепей, пакет 6: кабелю этот спуск
     // считался и раньше — endVert, — а штробы к коробке не было)
@@ -4349,7 +4371,7 @@
     const sf = (surf === "floor" || surf === "ceiling") ? surf : surfaceOfEl(p, el);
     // выключатель при разводке ПО ПОЛУ: линия идёт дальше на потолок (к лампе),
     // штроба у выключателя — на всю высоту, а не только до его собственной точки
-    if (el.type === "switch" && sf === "floor") return G().ceilingAt(p, el);
+    if ((el.type === "switch" || el.type === "relay") && sf === "floor") return G().ceilingAt(p, el);
     if (sf === "floor") return el.height || 0;
     return Math.max(0, G().ceilingAt(p, el) - (el.height || 0));
   }
@@ -4434,12 +4456,13 @@
   // раскладка метража хопа в см: план, спуск у начала, спуск у конца, спуск в щит, стояк, выпуски
   function hopParts(p, r) {
     const src = srcElOf(p, r);
+    const local = localRelayHop(p, src, tgtElOf(p, r)) && G().polylineLen(r.points || []) < 0.01;
     const sf = r.routeType;
     const pn = (r.toPanel && !r.toRiser) ? (p.panels || []).find((x) => x.id === r.toId) : null;
     return {
       geom: G().polylineLen(r.points || []),
-      vSrc: endVert(p, src, sf),
-      vTgt: endVert(p, tgtElOf(p, r), sf),
+      vSrc: local ? 0 : endVert(p, src, sf),
+      vTgt: local ? 0 : endVert(p, tgtElOf(p, r), sf),
       panel: pn ? panelVert(p, pn, sf) : 0,
       riser: riserRun(p, src),
       stub: cableStub(p, src, r)

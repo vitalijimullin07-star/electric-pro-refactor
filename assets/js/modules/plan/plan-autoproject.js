@@ -33,9 +33,9 @@
   const RCD_GROUP_LINES = 3;  // розеточных линий под одним групповым УЗО
   const WET_RE = /ванн|санузел|с\/у|туалет|уборн|душ|сауна|бассейн|постирочн/i;
   const KITCHEN_RE = /кухн|кухон/i;
-  const SKIP = { junction: 1, riser: 1, panel: 1, door: 1, window: 1 };
+  const SKIP = { relay: 1, junction: 1, riser: 1, panel: 1, door: 1, window: 1 };
   const LIGHTS = { light: 1, bra: 1, track: 1, fan: 1 };
-  const SWITCHES = { switch: 1, pir: 1, lux: 1 };
+  const SWITCHES = { zigbee: 1, switch: 1, pir: 1, lux: 1 };
 
   const S = { mode: "free", last: null }; // mode: "free" — только точки без линии, "all" — пересобрать всё
 

@@ -1135,6 +1135,8 @@
         const kind = el && el.swKind === "pass" ? " проходной" : el && el.swKind === "cross" ? " перекрёстный" : "";
         return `Выключатель ${keys}-кл.${kind} скрытой установки`;
       }
+      if (type === "zigbee") return el && el.kind === "mains" ? "Кнопка Zigbee с питанием 220 В" : "Кнопка Zigbee на батарейке";
+      if (type === "relay") return "Реле Zigbee управления освещением";
       if (type === "internet") return "Розетка компьютерная RJ45 скрытой установки";
       if (type === "tv") return "Розетка телевизионная скрытой установки";
       if (type === "warmfloor") return "Терморегулятор тёплого пола";
