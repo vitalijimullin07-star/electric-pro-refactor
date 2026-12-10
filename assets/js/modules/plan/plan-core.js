@@ -1109,6 +1109,8 @@
     const p = S.project;
     if (p && S.lock && lockReject(what)) return;
     if (p) {
+      const geometry = EP.Plan.Geometry;
+      if (geometry && geometry.syncZigbee) geometry.syncZigbee(p, newElement);
       p.updatedAt = now();
       // отложенная запись хранит ОДИН проект: если она ещё не ушла, а сохраняется уже
       // ДРУГОЙ (создал/открыл следующий за 400 мс) — сначала записать прежний. Раньше его

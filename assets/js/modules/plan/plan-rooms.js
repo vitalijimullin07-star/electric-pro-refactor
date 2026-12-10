@@ -111,6 +111,7 @@
     routeDragMode: "point", // "point"|"segment" — явный переключатель режима тяги трассы (кнопки в sheetRoute), см. enableRouteDrag
     guideDraft: { points: [] }, // черновик рисуемой магистрали трасс (режим ⇉)
     targetPick: null, // одноразовый выбор цели клавиши выключателя тапом: {elId, ki} (armTargetPick)
+    relayPick: null, // ручное место реле: {elId, projectId, floorId}
     moreOpen: {} // раскрыт ли блок «Ещё» в карточках (data-pr-more="room" и т.п.) — помним, пока открыт проект
   };
 
@@ -415,6 +416,7 @@
     R.draft = { points: [] }; R.pendingRect = null; R.pendingPoly = null; R.rectAnchor = null; R.attach = null; R.split = null; R.noteId = null; R.dimDraft = null;
     R.ruler = { a: null, b: null }; R.beamDraft = { a: null, b: null }; R.voidDraft = { a: null, b: null };
     R.guideDraft = { points: [] };
+    R.relayPick = null;
     R.targetPick = null; // смена режима отменяет одноразовый выбор цели клавиши
     R.calib = { on: false, a: null, b: null };
     R.selectedBeam = null; R.selectedVoid = null; R.selectedRoute = null; R.selectedRouteTap = null; R.editorRoute = null; R.routeBackEl = null; R.mergeFirst = null; R.mergePending = null;
@@ -456,7 +458,15 @@
   // вооружить одноразовый выбор цели клавиши выключателя тапом по плану (кнопка 🎯 в
   // редакторе точки, plan-elements.js): закрываем шторку, чтобы не мешала целиться, и
   // ждём следующий onTap (перехват в начале onTap) — режим НЕ меняем (обычно view)
+  function armRelayPick(elId) {
+    if (isLocked()) return;
+    R.targetPick = null;
+    R.relayPick = { elId, projectId: core().project.id, floorId: core().project.activeFloorId };
+    closeSheet();
+    toast("Тапни стену или место в комнате для реле. Смена инструмента отменяет перенос.");
+  }
   function armTargetPick(elId, ki) {
+    R.relayPick = null;
     R.targetPick = { elId, ki: ki || 0 };
     closeSheet();
     toast(T.targetPickHint);
@@ -479,6 +489,21 @@
   // ---------- тапы ----------
   function onTap(w, e) {
     const p = core().project; if (!p) return;
+    if (R.relayPick) {
+      const pick = R.relayPick; R.relayPick = null;
+      if (isLocked() || pick.projectId !== p.id || pick.floorId !== p.activeFloorId) return;
+      const relay = p.elements.find((x) => x.id === pick.elId && x.type === "relay");
+      if (!relay) return;
+      const hit = G().wallAt(p, w, EP.Plan.Elements.CFG.wallSnapPx * R.canvas.cmPerPx());
+      if (!hit && !G().roomAt(p, w)) { toast("Выбери стену или место внутри комнаты."); armRelayPick(relay.id); return; }
+      core().commit();
+      relay.params.position = "manual";
+      relay.wallId = hit ? hit.wall.id : null;
+      relay.offset = hit ? Math.max(0, Math.min(hit.wall.len, G().snap(hit.offset, p.settings.gridStep))) : 0;
+      const pt = G().snapPoint(w, p.settings.gridStep);
+      relay.params.x = pt.x; relay.params.y = pt.y;
+      core().persist("elem-control"); EP.Plan.Elements.openEditor(relay); return;
+    }
     // ластик стилуса (Apple Pencil/Wacom, pointerType="eraser") — удаляет точку
     // под собой в любом режиме, если под ним реально что-то есть; иначе — обычный тап
     if (e && e.pointerType === "eraser" && R.canvas && EP.Plan.Elements && !isLocked()) {
@@ -495,7 +520,13 @@
       const sw = (c.project.elements || []).find((x) => x.id === pick.elId);
       const okT = EP.Plan.Elements.SW_TARGET_TYPES || {};
       const hit = EP.Plan.Elements.hitAt(w, EP.Plan.Elements.CFG.hitPx * R.canvas.cmPerPx());
-      if (sw && hit && hit.el && hit.el.id !== sw.id && okT[hit.el.type]) {
+      const conflict = sw && hit && hit.el && G().zigbeeConflict(p, sw, hit.el);
+      if (conflict && (sw.type === "zigbee" || conflict.type === "zigbee")) {
+        toast("Этот свет уже назначен другому управляющему устройству. Сначала сними прежнее назначение.");
+        EP.Plan.Elements.openEditor(sw); return;
+      }
+      if (sw && hit && hit.el && hit.el.id !== sw.id && okT[hit.el.type] &&
+          (sw.type !== "zigbee" || (G().zigbeeTarget(hit.el) && G().sameFloor(p, sw, hit.el)))) {
         c.commit();
         sw.targetIds = sw.targetIds || [];
         // ДОБАВЛЯЕМ к уже назначенным целям этой клавиши (их может быть несколько —
@@ -3735,7 +3766,7 @@
     // этот тонкий проброс, а сам обработчик (что двигать) остаётся в модуле мебели
     canvasSetDrag: (fn) => { if (R.canvas) R.canvas.setDragHandler(fn || null); },
     renderSceneSoon, liftNodes, moveLiftBy, dropLiftNodes, liveBegin, liveAdd, liveEnd,
-    mergeRooms, splitRoom, moveRoom, setWallLength, syncQuickbarVisibility, armTargetPick,
+    mergeRooms, splitRoom, moveRoom, setWallLength, syncQuickbarVisibility, armTargetPick, armRelayPick,
     // трасса точки — правка прямо из её редактора (см. armEditorRoute)
     armEditorRoute, disarmEditorRoute, openRouteFromEditor, editorRouteFor: () => R.editorRoute || null,
     routeDragMode: () => (R.routeDragMode === "segment" ? "segment" : "point"),

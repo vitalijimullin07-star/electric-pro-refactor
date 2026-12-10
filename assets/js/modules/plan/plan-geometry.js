@@ -1525,12 +1525,81 @@
   // подсветка на точке: одноцветная — 2 жилы, тёплый/холодный — 3, цвет + белый — 5 (0 — не задано)
   G.ledCores = (el) => ({ mono: 2, cct: 3, rgbw: 5 })[el && el.led] || 0;
   // проходной/перекрёстный — звенья цепочки; диммер работает как обычный выключатель
+  // Кнопка — радиокоманда; реле — отдельные силовые точки с устойчивыми id.
+  G.zigbeeTarget = (el) => !!el && !G.isLv(el) &&
+    (["light", "bra", "track", "fan"].includes(el.type) || (el.type === "output" && el.layer !== "lv"));
+  G.zigbeeRelays = (p, button) => (p.elements || []).filter((e) =>
+    e.type === "relay" && e.params && e.params.buttonId === button.id);
+  G.zigbeeConflict = (p, button, target) => (p.elements || []).find((e) => e.id !== button.id &&
+    ["switch", "pir", "lux", "zigbee"].includes(e.type) && G.allTargetIds(e).includes(target.id));
+  G.zigbeeLabel = (p, el) => {
+    const button = el.type === "zigbee" ? el : (p.elements || []).find((e) =>
+      e.type === "zigbee" && el.params && e.id === el.params.buttonId);
+    if (!button) return "Реле Zigbee";
+    const number = (button.params || {}).number || "?";
+    return el.type === "zigbee" ? "Кнопка " + number : "Зигби " + number + "/" + G.zigbeeRelays(p, button).length;
+  };
+  G.syncZigbee = (p, makeElement) => {
+    const buttons = (p.elements || []).filter((e) => e.type === "zigbee");
+    if (!buttons.length && !(p.elements || []).some((e) => e.type === "relay" && (e.params || {}).buttonId)) return;
+    const byId = new Map(p.elements.map((e) => [e.id, e]));
+    const retained = new Set(), numbers = new Set();
+    const reserved = new Set(buttons.map((e) => Number((e.params || {}).number)).filter((n) => Number.isSafeInteger(n) && n > 0));
+    let nextNumber = 1;
+    buttons.forEach((button) => {
+      button.params = button.params || {};
+      let number = Number(button.params.number);
+      if (!Number.isSafeInteger(number) || number < 1 || numbers.has(number)) {
+        while (reserved.has(nextNumber) || numbers.has(nextNumber)) nextNumber++;
+        number = nextNumber++;
+      }
+      button.params.number = number; numbers.add(number);
+      const targets = G.allTargetIds(button).map((id) => byId.get(id)).filter((e) =>
+        G.zigbeeTarget(e) && G.sameFloor(p, button, e));
+      button.targetIds = targets.length ? [targets.map((e) => e.id)] : [];
+      button.targetId = targets.length === 1 ? targets[0].id : null;
+      const groups = button.params.relayMode === "each" ? targets.map((e) => [e]) : (targets.length ? [targets] : []);
+      const old = G.zigbeeRelays(p, button);
+      groups.forEach((loads) => {
+        const key = button.params.relayMode === "each" ? loads[0].id : "all";
+        let relay = old.find((e) => e.params.group === key);
+        if (!relay) {
+          relay = makeElement("relay", null, 0, 0, "light");
+          relay.params = { buttonId: button.id, group: key };
+          p.elements.push(relay);
+        }
+        retained.add(relay.id);
+        relay.floorId = button.floorId;
+        relay.targetIds = [loads.map((e) => e.id)];
+        relay.targetId = loads.length === 1 ? loads[0].id : null;
+        relay.circuitId = button.circuitId || loads[0].circuitId;
+        loads.forEach((e) => { if (relay.circuitId) e.circuitId = relay.circuitId; });
+        if (relay.params.position === "manual") return;
+        const host = groups.length === 1 ? button : loads[0];
+        relay.wallId = host.wallId;
+        relay.offset = host.offset;
+        relay.height = host.height;
+        relay.beamSide = host.beamSide;
+        const point = G.elemPoint(p, host);
+        if (point) { relay.params.x = point.x; relay.params.y = point.y; }
+      });
+    });
+    const removed = new Set(p.elements.filter((e) => e.type === "relay" &&
+      (e.params || {}).buttonId && !retained.has(e.id)).map((e) => e.id));
+    if (removed.size) {
+      p.elements = p.elements.filter((e) => !removed.has(e.id));
+      p.routes = (p.routes || []).filter((r) => !removed.has(r.fromId) && !removed.has(r.toId));
+    }
+    // Смена all/each может заменить одно реле другим при прежней длине массива.
+    if (fsCache) fsCache.delete(p);
+  };
   G.chainSw = (el) => !!el && (el.swKind === "pass" || el.swKind === "cross");
   // Каталог, пакет 3. «Нептун»: проводной датчик протечки, кран, кнопка перекрытия и
   // радиоприёмник трассируются в контроллер (щит с флагом neptun). Радио- и Zigbee-датчик
   // кабеля не имеет — точка есть на плане и в смете, трассы нет.
   const NEPTUN = { leak: 1, valve: 1, leakbtn: 1, radiorx: 1 };
-  G.cableless = (el) => !!el && el.type === "leak" && (el.kind === "radio" || el.kind === "zigbee");
+  G.cableless = (el) => !!el && ((el.type === "zigbee" && el.kind !== "mains") ||
+    (el.type === "leak" && (el.kind === "radio" || el.kind === "zigbee")));
   G.isNeptun = (el) => !!el && !!NEPTUN[el.type] && !G.cableless(el);
   // Каталог, пакет 4: охранная сигнализация — извещатели (el.kind — что ловит), сирена и
   // выход аварии «Нептуна» (сухой контакт). Цель — щит с флагом security («Охранная панель»).

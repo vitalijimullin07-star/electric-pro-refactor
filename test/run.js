@@ -12569,6 +12569,110 @@ test("фото: deleteProject чистит кэш фото своего прое
     eq(outline.total, outline.n.legend, "только легенда без остальных разделов");
     ok(html.includes("Русская расшифровка"));
   });
+  // Радиокнопка и реле: модель, питание, размещение, история и сохранение.
+  {
+    const C = EP.Plan.Core, RT = EP.Plan.Routes;
+    function zigFlat(each) {
+      const { P, w } = install();
+      P.panels.push(M.newPanel(50, 150));
+      P.guides.push(M.newGuide([{ x: 50, y: 150 }, { x: 350, y: 150 }]));
+      const line = M.newCircuit("Свет", "#123456", 10); P.circuits.push(line);
+      const button = M.newElement("zigbee", w(0), 100, 90, "light");
+      button.circuitId = line.id; button.params.relayMode = each ? "each" : "all";
+      const lights = [150, 300].map((x) => {
+        const e = M.newElement("light", null, 0, 270, "light");
+        e.params = { x, y: 150 }; e.circuitId = line.id; return e;
+      });
+      button.targetIds = [lights.map((e) => e.id)];
+      P.elements.push(button, ...lights); C.persist("elem-target");
+      return { p: P, button, lights, relays: () => G.zigbeeRelays(C.project, button) };
+    }
+    test("Zigbee: одно реле в подрозетнике, стабильный id и номер/количество", () => {
+      const { p, button, lights, relays } = zigFlat(false), r = relays()[0];
+      eq(relays().length, 1); eq(r.wallId, button.wallId); eq(r.height, 90);
+      eq(G.allTargetIds(r).join(), lights.map((e) => e.id).join()); eq(G.zigbeeLabel(p, r), "Зигби 1/1");
+      C.persist("elem-photo"); eq(relays()[0].id, r.id);
+      button.offset = 180; C.persist("elem-move"); eq(r.offset, 180);
+    });
+    test("Zigbee: несколько реле у выводов, ручное место сохраняется", () => {
+      const { p, button, lights, relays } = zigFlat(true); eq(relays().length, 2);
+      relays().forEach((r, i) => { eq(r.wallId, lights[i].wallId); eq(r.params.x, lights[i].params.x); eq(r.height, 270); eq(G.zigbeeLabel(p, r), "Зигби 1/2"); });
+      const r = relays()[0]; r.params.position = "manual"; r.params.x = 200;
+      lights[0].params.x = 210; C.persist("elem-move"); eq(r.params.x, 200);
+      button.targetIds = [[lights[0].id]]; C.persist("elem-target");
+      eq(relays().length, 1); eq(relays()[0].id, r.id); eq(r.params.x, 200);
+    });
+    test("Zigbee: после удаления света единственное реле перемещается к кнопке", () => {
+      const { p, button, lights, relays } = zigFlat(true);
+      p.elements = p.elements.filter((e) => e.id !== lights[1].id); C.persist("elem-del");
+      eq(relays().length, 1); eq(relays()[0].wallId, button.wallId); eq(G.zigbeeLabel(p, relays()[0]), "Зигби 1/1");
+    });
+    test("Zigbee: удаление кнопки и отмена возвращают реле с теми же id", () => {
+      const { button, relays } = zigFlat(true), ids = relays().map((e) => e.id).join();
+      C.commit(); C.project.elements = C.project.elements.filter((e) => e.id !== button.id); C.persist("elem-del");
+      eq(relays().length, 0); C.undo(); eq(relays().map((e) => e.id).join(), ids); C.redo(); eq(relays().length, 0);
+    });
+    test("Zigbee: батарейка без кабеля, питание света через реле", () => {
+      const { p, button, lights, relays } = zigFlat(false); RT.build({ silent: true });
+      ok(!p.routes.some((r) => r.fromId === button.id || r.toId === button.id));
+      ok(p.routes.some((r) => r.toId === relays()[0].id));
+      lights.forEach((e) => ok(RT.feedPath(p, e.id).toPanel)); eq(RT.feedIssues(p).length, 0);
+      button.kind = "mains"; C.persist("elem-kind"); RT.build({ silent: true });
+      const feed = RT.ownRoute(p, button.id); ok(feed); ok(RT.feedPath(p, button.id).toPanel);
+      eq(feed.toId, relays()[0].id); const hp = RT.hopParts(p, feed); eq(hp.geom + hp.vSrc + hp.vTgt, 0, "соединение в подрозетнике не обходит комнату");
+      button.kind = ""; C.persist("elem-kind"); RT.build({ silent: true, rebuild: true });
+      ok(!p.routes.some((r) => r.fromId === button.id));
+    });
+    test("Zigbee: выводы питаются от своих реле, без ложного обхода или спусков", () => {
+      const { p, button, lights, relays } = zigFlat(true); RT.build({ silent: true });
+      lights.forEach((e) => {
+        const r = relays().find((r) => G.allTargetIds(r).includes(e.id)), rt = RT.ownRoute(p, e.id);
+        eq(rt.toId, r.id); ok(RT.feedPath(p, e.id).toPanel);
+        const hp = RT.hopParts(p, rt); eq(hp.geom + hp.vSrc + hp.vTgt, 0); ok(hp.stub > 0, "выпуски на подключение остаются");
+      });
+      ok(!RT.ownRoute(p, button.id)); eq(RT.feedIssues(p).length, 0);
+    });
+    test("Zigbee: номера уникальны и конечны, чужое управление обнаруживается", () => {
+      const { p, button, lights } = zigFlat(false);
+      const b = M.newElement("zigbee", button.wallId, 200, 90, "light"); b.params.number = button.params.number; p.elements.push(b);
+      C.persist("elem-add"); ok(b.params.number !== button.params.number);
+      b.params.number = Infinity; C.persist("elem-edit"); ok(Number.isSafeInteger(b.params.number)); ok(G.zigbeeConflict(p, b, lights[0]));
+      ok(!G.zigbeeTarget(M.newElement("output24"))); ok(!G.zigbeeTarget(M.newElement("output3")));
+      const t = M.newElement("track"); t.kind = "mag48"; ok(!G.zigbeeTarget(t));
+    });
+    test("Zigbee: экспорт/импорт сохраняет назначения, номера, реле и ручное место", () => {
+      const { button, relays } = zigFlat(true); relays()[0].params.position = "manual"; relays()[0].params.x = 220;
+      C.persist("elem-edit"); const before = JSON.stringify(C.project.elements);
+      C.importJSON(C.exportJSON()); eq(JSON.stringify(C.project.elements), before);
+      eq(G.zigbeeRelays(C.project, button).length, 2);
+    });
+    test("Zigbee: автолинии, работы и один подрозетник для кнопки с реле", () => {
+      const { p, button, lights, relays } = zigFlat(false), AP = EP.Plan.AutoProject;
+      AP.apply(AP.propose(p, "all"));
+      ok(button.circuitId); lights.concat(relays()).forEach((e) => eq(e.circuitId, button.circuitId));
+      button.kind = "mains"; C.persist("elem-kind"); RT.build({ silent: true });
+      eq(RT.pointVert(p, button), 0, "общая штроба учитывается у реле");
+      const counts = EP.FinishWorks.countPlan(p, () => "R").counts; eq(counts.zigbee, 1); eq(counts.relay, 1);
+      const boxes = EP.Plan.Calc.estimateItems(p).filter((e) => e.type === "material" && /Подрозетник.*глубокий/.test(e.name));
+      eq(boxes.length, 1); eq(boxes[0].qty, 1);
+      C.importJSON(C.exportJSON()); eq(RT.feedIssues(C.project).length, 0);
+      ok(RT.feedPath(C.project, button.id).toPanel, "локальное соединение сохраняется при импорте");
+    });
+    test("Zigbee: кэш этажа не удерживает удалённое реле при смене режима", () => {
+      const { p, button, lights, relays } = zigFlat(false);
+      p.floors.push(M.newFloor("2 этаж"));
+      button.targetIds = [[lights[0].id]]; C.persist("elem-target");
+      const oldId = relays()[0].id; G.floorScoped(p);
+      button.params.relayMode = "each"; C.persist("elem-control");
+      const scoped = G.floorScoped(p);
+      ok(!scoped.elements.some((e) => e.id === oldId));
+      ok(scoped.elements.some((e) => e.id === relays()[0].id));
+    });
+    test("Zigbee: нет назначений на другой этаж; проект без кнопок не изменяется", () => {
+      const { lights, relays } = zigFlat(true); lights.forEach((e) => { e.floorId = "other-floor"; }); C.persist("elem-edit"); eq(relays().length, 0);
+      const { P } = install(); const before = JSON.stringify(P.elements); C.persist("elem-edit"); eq(JSON.stringify(P.elements), before);
+    });
+  }
 
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
