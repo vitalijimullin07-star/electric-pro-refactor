@@ -12530,6 +12530,46 @@ test("фото: deleteProject чистит кэш фото своего прое
     });
   }
 
+  test("PDF: легенда различает клавиши постов и трёхфазную розетку/вывод", () => {
+    const { EP: ep } = loadPlan(), ex = ep.Plan.Export;
+    const rows = ex.legendRows({ elements: [
+      { type: "block", params: { items: ["switch", "switch", "socket"], itemMeta: [{ keys: 2, swKind: "pass" }, { keys: 3, swKind: "normal" }] } },
+      { type: "switch", keys: 2, swKind: "pass" },
+      { type: "output3", threeKind: "socket" }, { type: "output3", threeKind: "cable" }
+    ] });
+    eq(rows.length, 5, "одинаковый выключатель отдельно и в блоке не дублируется");
+    ok(rows.some(r => /2-клавишный, проходной/.test(r.name)));
+    ok(rows.some(r => /3-клавишный/.test(r.name)));
+    ok(rows.some(r => /розетка 380 В/.test(r.name)));
+    ok(rows.some(r => /кабельный вывод 380 В/.test(r.name)));
+  });
+  test("PDF: выбранный стиль передаётся рендеру без изменения проекта", () => {
+    const { EP: ep } = loadPlan(), ex = ep.Plan.Export;
+    const p = ep.Plan.Core.createProject("Стиль");
+    p.rooms.push(ep.Plan.Core.model.newRoom(ep.Plan.Geometry.rectPoints(0, 0, 400, 300), "Комната"));
+    p.settings.symbolStyle = "simple"; p.settings.realScale = true;
+    const before = JSON.stringify(p), draw = ep.Plan.Render.draw, seen = [];
+    ep.Plan.Render.draw = (canvas, project, ui) => { seen.push(project.settings.symbolStyle); return draw(canvas, project, ui); };
+    ex.setAllSec(false); ex.toggleSec("plan"); ex.setSymbols("catalog"); ex.sheetHtml(p);
+    ok(seen.includes("catalog"), "рендер получает стиль экспорта");
+    eq(JSON.stringify(p), before, "включая настройки и активный этаж");
+    seen.length = 0; ex.setSymbols("current"); ex.sheetHtml(p);
+    ok(seen.includes("simple"), "возврат к стилю проекта");
+  });
+  test("PDF: длинная легенда разбивается и совпадает со счётчиком альбома", () => {
+    const { EP: ep } = loadPlan(), ex = ep.Plan.Export;
+    const p = ep.Plan.Core.createProject("Легенда");
+    p.rooms.push(ep.Plan.Core.model.newRoom(ep.Plan.Geometry.rectPoints(0, 0, 400, 300), "Комната"));
+    Object.keys(ep.Plan.Elements.TYPES).filter(t => t !== "block").forEach(type => p.elements.push({ type }));
+    ex.setAllSec(true);
+    ex.SECTIONS.forEach(section => ex.toggleSec(section.id));
+    const outline = ex.albumOutline(p), html = ex.sheetHtml(p);
+    ok(outline.n.legend > 1, "несколько листов");
+    eq((html.match(/<div class="sheet">/g) || []).length, outline.total);
+    eq(outline.total, outline.n.legend, "только легенда без остальных разделов");
+    ok(html.includes("Русская расшифровка"));
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);

@@ -601,6 +601,25 @@
     return true;
   }
 
+  // Легенда PDF использует те же примитивы, что и план.
+  function symbolSvg(elem, style) {
+    const svg = el("svg", { xmlns: "http://www.w3.org/2000/svg", viewBox: "-24 -24 48 48", width: 48, height: 48, class: "gsym" });
+    const glyph = ((EP.Plan.Elements.TYPES[elem.type] || {}).glyph) || "?";
+    if (elem.type === "panel" || elem.type === "junction" || elem.type === "door" || elem.type === "window") {
+      const paths = { panel: "M-12 -8H12V8H-12Z M2 -6L-3 1H3L-2 6", junction: "M-7 -7H7V7H-7Z M-7 -7L7 7 M7 -7L-7 7", door: "M-12 12V-12 M-12 -12A24 24 0 0 1 12 12", window: "M-14 -4H14V4H-14Z M-14 0H14" };
+      svg.appendChild(el("path", { d: paths[elem.type], fill: "none", stroke: "#111", "stroke-width": 1.2 }));
+      return svg.outerHTML;
+    }
+    const drawn = style === "catalog" ? drawCatalogEl(svg, elem, 0, 0, 1, 1.2, "#111")
+      : style === "gost" ? drawGostEl(svg, elem, 0, 0, 0, null, 1, 1.2, "#111")
+      : style === "design" ? drawDesignEl(svg, elem, null, 0, 0, 1, 1.2, "#111", glyph) : false;
+    if (!drawn) {
+      svg.appendChild(el("circle", { cx: 0, cy: 0, r: 10, fill: "#111" }));
+      svg.appendChild(el("text", { x: 0, y: 0, "font-size": 9, "text-anchor": "middle", "dominant-baseline": "central", fill: "#fff" }, glyph));
+    }
+    return svg.outerHTML;
+  }
+
   // ---------- статичная часть: подложка + заливки комнат ----------
   function draw(canvas, project, ui) {
     const G = EP.Plan.Geometry;
@@ -2072,7 +2091,7 @@
   }
 
   EP.Plan = EP.Plan || {};
-  EP.Plan.Render = { drawCatalogEl, CAT_TYPES,
+  EP.Plan.Render = { symbolSvg, drawCatalogEl, CAT_TYPES,
     draw, drawScaled, CFG, hoverPreview, clearHoverPreview,
     liftForDrag, moveLift, dropLift, isLifted, reconcile,
     liveBegin, liveAdd, liveDraw, liveEnd, isLive,

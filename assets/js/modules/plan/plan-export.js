@@ -1,7 +1,7 @@
 /* Electric Pro V29 — Проект квартиры: печатный лист (Remplanner-стиль).
    Кнопка 📄 собирает лист А4: рамка со штампом, план в чистом виде (без
    сетки и подложки), экспликация помещений, легенда, спецификация точек.
-   Открывается окно печати — «Сохранить как PDF» на любом устройстве. */
+   Готовый PDF скачивается напрямую; системная печать доступна отдельной кнопкой. */
 (() => {
   "use strict";
   window.EP = window.EP || {};
@@ -36,6 +36,75 @@
   // (как S.sym в живой развёртке, plan-unfold.js: не часть модели проекта,
   // сбрасывается между сессиями), крутится ползунком в шторке 📄 перед печатью
   let pdfScale = 1;
+  let pdfSymbols = "current", pdfLegend = true, pdfJob = null, pdfModule;
+  const SYMBOL_STYLES = { current: "Как на плане", catalog: "Каталог", gost: "ГОСТ", design: "Дизайн", simple: "Простые" };
+  function pdfProject(p) {
+    if (pdfSymbols === "current") return p;
+    return Object.assign({}, p, { settings: Object.assign({}, p.settings, { symbolStyle: pdfSymbols, realScale: false }) });
+  }
+  function setSymbols(style) { if (Object.prototype.hasOwnProperty.call(SYMBOL_STYLES, style)) pdfSymbols = style; }
+  function legendRows(p) {
+    const out = [], seen = new Set(), EL = EP.Plan.Elements;
+    const add = (e) => {
+      const key = JSON.stringify([e.type, e.kind, e.keys, e.swKind, e.threeKind, e.feed, e.led, e.wire]);
+      if (seen.has(key)) return; seen.add(key);
+      let name = (EL.TYPES[e.type] || {}).name || e.type;
+      const kind = EL.kindName ? EL.kindName(e) : "";
+      if (kind) name += " — " + kind;
+      if (e.type === "output3") name += e.threeKind === "socket" ? " — розетка 380 В" : " — кабельный вывод 380 В";
+      if (e.type === "switch") name += ", " + (e.keys || 1) + "-клавишный" + (e.swKind === "pass" ? ", проходной" : e.swKind === "cross" ? ", перекрёстный" : e.swKind === "dimmer" ? ", диммер" : "");
+      out.push({ element: e, name });
+    };
+    (p.elements || []).forEach((e) => {
+      if (e.type === "block") ((e.params || {}).items || []).forEach((type, i) => add(Object.assign({}, e, { type }, type === "switch" ? G().postMeta(e, i) : {})));
+      else add(e);
+    });
+    if ((p.panels || []).length) add({ type: "panel" });
+    if ((p.openings || []).some((e) => e.type === "window")) add({ type: "window" });
+    if ((p.openings || []).some((e) => e.type !== "window")) add({ type: "door" });
+    return out;
+  }
+  const perLegend = () => Math.max(1, Math.floor((planArea().h - 14) / 16));
+  function buildLegendPages(p) {
+    const rows = legendRows(p), per = perLegend(), pages = [];
+    for (let i = 0; i < Math.max(1, rows.length); i += per) {
+      pages.push({ title: T.legend, body: `<p class="note-s">Стиль: ${esc(SYMBOL_STYLES[p.settings.symbolStyle] || "Простые")}. Цвет точки соответствует её линии питания. h — высота установки в сантиметрах; QF — обозначение автомата.</p>
+        <table class="tb"><thead><tr><th>Символ</th><th>Русская расшифровка</th></tr></thead><tbody>${rows.slice(i, i + per).map((r) => `<tr><td style="width:22mm;text-align:center">${EP.Plan.Render.symbolSvg(r.element, p.settings.symbolStyle)}</td><td>${esc(r.name)}</td></tr>`).join("")}</tbody></table>
+        ${!rows.length ? '<p>На плане пока нет электроточек.</p>' : ''}` });
+    }
+    return pages;
+  }
+  async function downloadPdf() {
+    if (pdfJob) { rooms().toast("PDF уже формируется."); return; }
+    const p = core().project;
+    if (!p || !(p.rooms || []).length || (!sections().size && !pdfLegend)) { rooms().toast("Выбери проект и разделы PDF."); return; }
+    const job = new AbortController(); pdfJob = job;
+    const status = (message) => rooms().openSheet(`<div class="ep-plan-srow" role="status">${esc(message)}</div><button type="button" class="ep-plan-tbtn ep-clickable" data-pxp-cancel>Отменить</button>`);
+    try {
+      status("Подготавливаем PDF…");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      // Снимок не даст редактированию проекта во время подготовки изменить документ.
+      const snapshot = JSON.parse(JSON.stringify(p)), size = Object.assign({}, pg());
+      const html = sheetHtml(snapshot);
+      if (!pdfModule) pdfModule = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        const source = document.querySelector('script[src*="plan-export.js"]');
+        const query = source ? new URL(source.src, location.href).search : "";
+        script.src = "/assets/js/modules/plan/plan-pdf-file.js" + query;
+        script.onload = resolve; script.onerror = () => { script.remove(); reject(new Error("Не удалось загрузить экспорт PDF. Проверь подключение и повтори.")); };
+        document.head.appendChild(script);
+      }).catch((e) => { pdfModule = null; throw e; });
+      await pdfModule;
+      const blob = await EP.Plan.PdfFile.create(html, size, { signal: job.signal, progress: (i, n) => status(`Формируем PDF: лист ${i} из ${n}…`) });
+      if (job.signal.aborted) return;
+      const name = (snapshot.name || "Проект квартиры").replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
+      const url = URL.createObjectURL(blob), a = document.createElement("a");
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      rooms().toast("PDF сформирован и передан на сохранение.");
+    } catch (e) { rooms().toast(e.name === "AbortError" ? "Создание PDF отменено." : "PDF не сохранён: " + e.message); }
+    finally { pdfJob = null; if (document.querySelector("[data-pxp-cancel]")) rooms().closeSheet(); }
+  }
 
   /* ---- РАЗДЕЛЫ АЛЬБОМА: что печатать ----
      Полный альбом на реальную квартиру выходит на 20-25 листов, а на объект часто
@@ -77,6 +146,7 @@
     try { localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(s))); } catch (e) {}
   }
   function setAllSec(on) {
+    pdfLegend = !!on;
     pdfSections = new Set(on ? SECTIONS.map((s) => s.id) : []);
     try { localStorage.setItem(SEC_KEY, JSON.stringify(Array.from(pdfSections))); } catch (e) {}
   }
@@ -569,6 +639,9 @@
     const fW = (n) => UG.frameW(n);
     const fH = () => UG.frameH();
     const hasFace = (type, keys) => (RD.deviceFace(type, keys) || []).some((o) => o.cls !== "post");
+    function chosenSymbol(e, x, y, size) {
+      return (RD.symbolSvg(e, p.settings.symbolStyle) || "").replace("<svg ", `<svg x="${x - size / 2}" y="${y - size / 2}" `).replace('width="48"', `width="${size}"`).replace('height="48"', `height="${size}"`);
+    }
     function faceStr(type, keys, cx, cy) {
       const prim = RD.deviceFace(type, keys) || [], ST = RD.FACE_STYLE || {};
       let out = "";
@@ -682,6 +755,8 @@
           if (real) {
             s += faceStr(it, el.keys, c.cx, c.cy);
             if (!hasFace(it, el.keys)) s += `<text x="${c.cx}" y="${c.cy}" font-size="2.6" text-anchor="middle" dominant-baseline="central" fill="#0f172a">${esc((TY[it] || {}).glyph || "?")}</text>`;
+          } else if (pdfSymbols !== "current") {
+            s += chosenSymbol(Object.assign({}, el, { type: it }, it === "switch" ? G().postMeta(el, i) : {}), c.cx, c.cy, 28 * kk);
           } else {
             s += `<text x="${c.cx}" y="${c.cy}" font-size="${9 * kk}" text-anchor="middle" dominant-baseline="central" class="unfglyph">${esc((TY[it] || {}).glyph || "?")}</text>`;
           }
@@ -691,6 +766,8 @@
         s += `<rect x="${x - fw / 2}" y="${y - fh / 2}" width="${fw}" height="${fh}" rx="0.4" fill="${col}" class="unfshape"/>`;
         s += faceStr(el.type, el.keys, x, y);
         if (!hasFace(el.type, el.keys)) s += `<text x="${x}" y="${y}" font-size="2.6" text-anchor="middle" dominant-baseline="central" fill="#0f172a">${esc((TY[el.type] || {}).glyph || "?")}</text>`;
+      } else if (pdfSymbols !== "current") {
+        s += chosenSymbol(el, x, y, 48 * kk);
       } else {
         s += `<circle cx="${x}" cy="${y}" r="${13 * kk}" fill="${col}" class="unfshape"/>`;
         s += `<text x="${x}" y="${y}" font-size="${10 * kk}" text-anchor="middle" dominant-baseline="central" class="unfglyph">${esc((TY[el.type] || {}).glyph || "?")}</text>`;
@@ -1014,11 +1091,12 @@
   // в шторке 📄 (albumOutline): считай он длины по-своему, числа разошлись бы
   function explParts(p) {
     const gost = (p.settings && p.settings.symbolStyle) === "gost";
+    const pointIcon = (c) => (EP.Plan.Render.symbolSvg((p.elements || []).find((e) => e.type === c.k) || { type: c.k }, p.settings.symbolStyle) || "").replace('width="48"', 'width="18"').replace('height="48"', 'height="18"');
     return {
       expl: (p.rooms || []).filter((r) => (r.points || []).length >= 3)
         .map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name)}</td><td>${G().fmtArea(G().roomNetArea(p, r))}</td><td>${esc(r.material || p.settings.wallMaterial)}</td></tr>`),
-      spec: counts(p).map((c) => `<tr><td>${iconFor(c.k, c.glyph, gost)}</td><td>${esc(c.name)}</td><td>${c.qty}</td></tr>`),
-      legend: counts(p).map((c) => `<div>${iconFor(c.k, c.glyph, gost)}${esc(c.name)}</div>`)
+      spec: counts(p).map((c) => `<tr><td>${pointIcon(c)}</td><td>${esc(c.name)}</td><td>${c.qty}</td></tr>`),
+      legend: counts(p).map((c) => `<div>${pointIcon(c)}${esc(c.name)}</div>`)
         .concat((p.elements || []).some((e) => e.type === "junction") ? [`<div>${iconFor("junction", "◇", gost)}Распаечная коробка</div>`] : [])
         .concat((p.openings || []).some((o) => o.type === "door") ? [`<div><i class="g">Дв</i>${T.door}</div>`] : [])
         .concat((p.openings || []).some((o) => o.type === "window") ? [`<div><i class="g">Ок</i>${T.win}</div>`] : [])
@@ -1237,6 +1315,7 @@
      только строки таблицы (SVG там нет), а её данные приходят из мемоизированного
      EP.Plan.Calc.estimateItems — повторный вызов ничего не пересчитывает. */
   function albumOutline(p) {
+    p = pdfProject(p);
     const n = { title: 1, gen: 0, plan: 0, dims: 0, traces: 0, unfolds: 0, expl: 1, spec: 0, circuits: 0, loads: 0, cablelog: 0, scheme: 0 };
     floorsOf(p).forEach((f) => withFloor(p, f && f.id, () => {
       n.plan += 1;
@@ -1253,8 +1332,9 @@
     n.loads = pgs(nc, perLoads());
     n.cablelog = pgs(nc, perCableLog());
     n.expl = explPageCount(p);
+    n.legend = pdfLegend ? Math.max(1, Math.ceil(legendRows(p).length / perLegend())) : 0;
     n.scheme = (window.ShieldSchemeSVG && EP.Plan.Scheme && (p.circuits || []).length) ? schemePanels(p).length : 0;
-    let total = 0;
+    let total = n.legend;
     SECTIONS.forEach((s) => { if (s.id !== "gen" && secOn(s.id)) total += n[s.id] || 0; });
     // «Общие данные» считаем ПОСЛЕДНИМИ: их объём зависит от длины ведомости, т.е. от
     // всех остальных листов (тот же genSheetCount, что и в сборке — разойтись не могут)
@@ -1266,6 +1346,7 @@
   const floorsOf = (p) => ((p.floors || []).length > 1 ? (p.floors || []).slice() : [null]);
 
   function sheetHtml(p) {
+    p = pdfProject(p);
     // ---- альбом: собираем ЛИСТЫ по порядку, потом нумеруем (штамп каждого листа знает
     // свой номер и общее число — «Лист N / Листов M», как в проектной документации) ----
     const pages = [];
@@ -1287,6 +1368,7 @@
     // поэтому разбиваем по ней (на доме с двумя десятками помещений экспликация
     // иначе уходила бы на основную надпись)
     if (secOn("expl")) buildExplPages(p).forEach((pg) => pages.push(pg));
+    if (pdfLegend) buildLegendPages(p).forEach((pg) => pages.push(pg));
     if (secOn("circuits")) buildCircuits(p).forEach((pg) => pages.push(pg));
     if (secOn("loads")) buildLoads(p).forEach((pg) => pages.push(pg));
     if (secOn("cablelog")) buildCableLog(p).forEach((pg) => pages.push(pg));
@@ -1523,7 +1605,7 @@
   function print() {
     const p = core().project;
     if (!p || !(p.rooms || []).length) { rooms().toast("Нарисуй план — потом лист."); return; }
-    if (!sections().size) { rooms().toast("Выбери хотя бы один раздел для печати."); return; }
+    if (!sections().size) { if (!pdfLegend) { rooms().toast("Выбери хотя бы один раздел для печати."); return; } }
     // window.open() ОБЯЗАН остаться синхронным, прямо в обработчике клика — иначе
     // блокировщик всплывающих окон режет его (popup разрешён только внутри стека
     // вызовов пользовательского жеста, не из setTimeout).
@@ -1549,6 +1631,7 @@
     return u ? unfoldSvg(u.p, u.room, u.w, u.els) : null;
   }
   function pdfScalePreview(p) {
+    p = pdfProject(p);
     const card = firstUnfoldSample(p);
     return card ? `<div class="ep-plan-pdfpreview">${card}</div>` : `<div class="ep-plan-modehint">Нет точек на стенах для превью — масштаб всё равно применится ко всем развёрткам.</div>`;
   }
@@ -1565,11 +1648,14 @@
     if (!p || !(p.rooms || []).length) { rooms().toast("Нарисуй план — потом лист."); return; }
     const pct = Math.round(pdfScale * 100);
     const out = albumOutline(p);
-    rooms().openSheet(`<div class="ep-plan-srow"><b>📄 Печатный лист (PDF)</b><span class="ep-plan-flex"></span><button type="button" class="ep-plan-mini ep-clickable" data-sheet-fs aria-label="Во весь экран">⛶</button><button type="button" class="ep-plan-mini ep-clickable" data-pxp-close>✕</button></div>
+    rooms().openSheet(`<div class="ep-plan-srow"><b>📄 Сохранить PDF</b><span class="ep-plan-flex"></span><button type="button" class="ep-plan-mini ep-clickable" data-sheet-fs aria-label="Во весь экран">⛶</button><button type="button" class="ep-plan-mini ep-clickable" data-pxp-close>✕</button></div>
       <div class="ep-plan-srow"><b>Что печатать</b><span class="ep-plan-flex"></span>
         <button type="button" class="ep-plan-mini ep-clickable" data-pxp-secall="1">Все</button>
         <button type="button" class="ep-plan-mini ep-clickable" data-pxp-secall="0">Снять</button>
       </div>
+      <div class="ep-plan-srow"><label>Символы в PDF <select data-pxp-symbols>${Object.keys(SYMBOL_STYLES).map((id) => `<option value="${id}" ${pdfSymbols === id ? "selected" : ""}>${SYMBOL_STYLES[id]}</option>`).join("")}</select></label></div>
+      <div class="ep-plan-modehint">Выбор действует только на этот PDF. Значки на рабочем плане не меняются.</div>
+      <button type="button" class="ep-plan-secrow ep-clickable ${pdfLegend ? "on" : ""}" data-pxp-legend aria-pressed="${pdfLegend}"><i>${pdfLegend ? "✓" : ""}</i><span>Отдельная страница условных обозначений</span><b>${out.n.legend || 0} л.</b></button>
       <div class="ep-plan-secs">${SECTIONS.map((s) => secRowHtml(s, out.n[s.id] || 0)).join("")}</div>
       <div class="ep-plan-modehint">Полный альбом на квартиру — это 20+ листов. Сними лишние разделы: монтажнику на объект обычно нужны только развёртки, снабженцу — спецификация. Выбор запоминается на этом устройстве.</div>
       <div class="ep-plan-srow">Масштаб постов на развёртках:
@@ -1586,16 +1672,20 @@
       </div>
       <div class="ep-plan-modehint">«Во весь лист» — чертёж занимает всё поле листа (в штамп идёт получившийся масштаб с пометкой «впис.»). «Стандартный» — ближайший масштаб из ряда 1:20…1:500, чертёж может занять не весь лист, зато масштаб истинный и его можно мерить линейкой.</div>
       <div class="ep-plan-modehint">На большом листе (A2-A0) план печатается КРУПНЕЕ — масштаб чертежа подбирается автоматически (до 1:20) и пишется в штамп вместе с форматом.
-      <b>Важно:</b> в диалоге печати выбери ТУ ЖЕ бумагу. На Android диалог сам решает размер: если оставить A4, лист впишется со сжатием — чертёж будет читаемым, но масштаб в штампе перестанет быть истинным.</div>
+      Готовый PDF сохраняет выбранный размер страницы. Если используешь отдельную кнопку «Печать», выбери такую же бумагу и масштаб 100%.</div>
       <div id="ep-plan-pdfpreview-box">${pdfScalePreview(p)}</div>
       <div class="ep-plan-srow ep-plan-sbtns">
-        <button type="button" class="btn btn-primary ep-clickable" data-pxp-print ${out.total ? "" : "disabled"}>📄 Сформировать PDF (${pdfFormat}${pdfFit ? " · во весь лист" : ""} · ${out.total} л.)</button>
+        <button type="button" class="btn btn-primary ep-clickable" data-pxp-download ${out.total ? "" : "disabled"}>Сформировать PDF (${pdfFormat} · ${out.total} л.)</button>
+        <button type="button" class="ep-plan-tbtn ep-clickable" data-pxp-print ${out.total ? "" : "disabled"}>Печать</button>
       </div>`);
   }
 
   document.addEventListener("click", (e) => {
     if (!rooms() || !rooms().isActive()) return;
     if (e.target.closest("[data-plan-pdf]")) return sheetPdfScale();
+    if (e.target.closest("[data-pxp-cancel]")) { if (pdfJob) pdfJob.abort(); return; }
+    if (e.target.closest("[data-pxp-download]")) { downloadPdf(); return; }
+    if (e.target.closest("[data-pxp-legend]")) { pdfLegend = !pdfLegend; sheetPdfScale(); return; }
     if (e.target.closest("[data-pxp-close]")) { rooms().closeSheet(); return; }
     const fmtBtn = e.target.closest("[data-pxp-fmt]");
     if (fmtBtn) { pdfFormat = fmtBtn.getAttribute("data-pxp-fmt") || "A4"; sheetPdfScale(); return; }
@@ -1608,6 +1698,10 @@
     // closeSheet() ПЕРЕД print() — иначе он тут же стёр бы тост «Строим PDF…»,
     // который print() показывает через тот же openSheet() сразу после себя.
     if (e.target.closest("[data-pxp-print]")) { rooms().closeSheet(); print(); return; }
+  });
+  document.addEventListener("change", (e) => {
+    if (!rooms() || !rooms().isActive() || !e.target.matches("[data-pxp-symbols]")) return;
+    setSymbols(e.target.value); sheetPdfScale();
   });
   document.addEventListener("input", (e) => {
     if (!rooms() || !rooms().isActive()) return;
@@ -1624,5 +1718,5 @@
   // genSheetCount экспортирован ради теста: его сходимость (ведомость перечисляет и сами
   // «Общие данные») проявляется только на альбоме длиннее листа ведомости — на обычном
   // тестовом проекте поломку этой арифметики не видно ни по одному другому признаку
-  EP.Plan.Export = { print, sheetHtml, counts, SECTIONS, sections, toggleSec, setAllSec, albumOutline, genSheetCount };
+  EP.Plan.Export = { downloadPdf, setSymbols, legendRows, print, sheetHtml, counts, SECTIONS, sections, toggleSec, setAllSec, albumOutline, genSheetCount };
 })();
