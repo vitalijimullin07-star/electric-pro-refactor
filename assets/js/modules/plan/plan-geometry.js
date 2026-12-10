@@ -1621,6 +1621,41 @@
     return DEV_CABLE[el.type] || null;
   };
 
+  // Печатные выноски: чистая раскладка прямоугольников, без изменения модели.
+  // При нехватке места резервируем внешнюю колонку, а не накладываем подписи.
+  G.placePrintCallouts = (items, obstacles, bounds, gap) => {
+    const used = obstacles.map(b => Object.assign({}, b)), out = [];
+    const pad = Math.max(0.1, gap || 1);
+    const hit = (a, b) => a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+    let right = bounds.x + bounds.w;
+    used.forEach(b => { right = Math.max(right, b.x + b.w); });
+    const outsideX = right + pad * 4;
+    let outsideY = bounds.y + pad;
+    items.forEach(item => {
+      let best = null;
+      const step = Math.max(item.h + pad, pad * 4);
+      // Рядом с прибором: сначала справа/слева, затем выше/ниже и диагонали.
+      for (let ring = 1; ring <= 12 && !best; ring++) {
+        const d = ring * step;
+        const candidates = [[item.x + d, item.y - item.h / 2], [item.x - d - item.w, item.y - item.h / 2],
+          [item.x - item.w / 2, item.y + d], [item.x - item.w / 2, item.y - d - item.h],
+          [item.x + d, item.y + d], [item.x - d - item.w, item.y + d],
+          [item.x + d, item.y - d - item.h], [item.x - d - item.w, item.y - d - item.h]];
+        for (const [x, y] of candidates) {
+          const box = { x, y, w: item.w, h: item.h };
+          if (x < bounds.x + pad || y < bounds.y + pad || x + item.w > bounds.x + bounds.w - pad || y + item.h > bounds.y + bounds.h - pad) continue;
+          if (!used.some(b => hit(box, b))) { best = box; break; }
+        }
+      }
+      if (!best) {
+        best = { x: outsideX, y: outsideY, w: item.w, h: item.h };
+        outsideY += item.h + pad * 2;
+      }
+      used.push(best); out.push(Object.assign({ id: item.id }, best));
+    });
+    return out;
+  };
+
   // ---- форматирование ----
   G.fmtLen =(cm) => (cm >= 100 ? (Math.round(cm) / 100).toFixed(2).replace(/\.?0+$/, "") + " м" : Math.round(cm) + " см");
   G.fmtArea = (cm2) => (Math.round(cm2 / 1000) / 10).toFixed(1) + " м²";

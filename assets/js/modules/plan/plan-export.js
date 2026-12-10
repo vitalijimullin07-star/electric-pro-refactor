@@ -32,7 +32,7 @@
   const G = () => EP.Plan.Geometry;
   const rooms = () => EP.Plan.Rooms;
 
-  // масштаб символов/подписей на развёртках стен в PDF — сессионная настройка
+  // масштаб символов/подписей на печатных планах и развёртках — сессионная настройка
   // (как S.sym в живой развёртке, plan-unfold.js: не часть модели проекта,
   // сбрасывается между сессиями), крутится ползунком в шторке 📄 перед печатью
   let pdfScale = 1;
@@ -158,6 +158,71 @@
   // ТОЛЬКО активный этаж (известное ограничение Этапа 1: без разбивки PDF
   // постранично по этажам — иначе комнаты разных этажей легли бы друг на
   // друга в одних координатах).
+  // Выноски только в печатной копии SVG. Измеряем реальные рамки текста/символов,
+  // затем размещаем QF и h вместе. Чужие подписи (комнаты, размеры, мебель) — препятствия.
+  function printCallouts(cv, p) {
+    const svg = cv.svg;
+    if (!svg.getScreenCTM || !svg.getScreenCTM()) return;
+    const ns = "http://www.w3.org/2000/svg";
+    const make = (tag, attrs, text) => {
+      const n = document.createElementNS(ns, tag);
+      Object.keys(attrs).forEach(k => n.setAttribute(k, attrs[k]));
+      if (text != null) n.textContent = text;
+      return n;
+    };
+    const bbox = (node) => {
+      try {
+        const b = node.getBBox(), matrix = svg.getScreenCTM().inverse().multiply(node.getScreenCTM());
+        const points = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].map(([x, y]) => {
+          const pt = svg.createSVGPoint(); pt.x = x; pt.y = y; return pt.matrixTransform(matrix);
+        });
+        const xs = points.map(p => p.x), ys = points.map(p => p.y);
+        return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+      } catch (_) { return null; }
+    };
+    const font = 9 * cv.cmPerPx() * pdfScale, pad = font * 0.3;
+    const items = [], nodes = new Map();
+    const byId = new Map((p.elements || []).map(e => [e.id, e]));
+    svg.querySelectorAll(".ep-plan-el[data-e]").forEach(group => {
+      const e = byId.get(group.getAttribute("data-e"));
+      const pt = e && G().elemDrawPoint(p, e); if (!pt) return;
+      const labels = Array.from(group.querySelectorAll(".ep-plan-qf,.ep-plan-hlabel"));
+      if (!labels.length) return;
+      const cc = (p.circuits || []).find(c => c.id === e.circuitId), color = cc ? cc.color : "#111";
+      const g = make("g", { class: "ep-print-callout", "data-for": e.id });
+      labels.forEach((label, i) => {
+        g.appendChild(make("text", { x: pad, y: pad + font * (1 + i * 1.3),
+          style: `font:${font}px Arial,sans-serif;fill:${color};stroke:none`, "text-anchor": "start" }, label.textContent));
+        label.remove();
+      });
+      svg.appendChild(g);
+      const b = bbox(g); if (!b) { g.remove(); return; }
+      const w = Math.max(b.w + pad * 2, font * 3), h = font * (labels.length * 1.3) + pad * 2;
+      items.push({ id: e.id, x: pt.x, y: pt.y, w, h }); nodes.set(e.id, { g, color, pt });
+    });
+    const obstacles = [];
+    svg.querySelectorAll("text,.ep-plan-el,.ep-plan-panel").forEach(n => {
+      if (n.closest(".ep-print-callout")) return;
+      const b = bbox(n); if (b && b.w && b.h) obstacles.push(b);
+    });
+    const vb = svg.getAttribute("viewBox").split(/\s+/).map(Number);
+    const bounds = { x: vb[0], y: vb[1], w: vb[2], h: vb[3] };
+    const placed = G().placePrintCallouts(items, obstacles, bounds, pad);
+    let maxX = bounds.x + bounds.w, maxY = bounds.y + bounds.h;
+    placed.forEach(box => {
+      const { g, color, pt } = nodes.get(box.id);
+      g.setAttribute("transform", `translate(${box.x} ${box.y})`);
+      g.insertBefore(make("rect", { x: 0, y: 0, width: box.w, height: box.h, fill: "white", "fill-opacity": 0.95, stroke: "none" }), g.firstChild);
+      const side = box.x > pt.x ? box.x : box.x + box.w, bottom = box.y + box.h;
+      const line = make("path", { d: `M${pt.x} ${pt.y}L${side} ${bottom}H${side === box.x ? box.x + box.w : box.x}`,
+        fill: "none", stroke: color, "stroke-width": font * 0.09, class: "ep-print-leader" });
+      // Линии под символами и под белыми подложками всех подписей.
+      svg.insertBefore(line, svg.querySelector(".ep-print-callout"));
+      maxX = Math.max(maxX, box.x + box.w + pad); maxY = Math.max(maxY, bottom + pad);
+    });
+    svg.setAttribute("viewBox", `${bounds.x} ${bounds.y} ${maxX - bounds.x} ${maxY - bounds.y}`);
+  }
+
   function buildSvg(pRaw, uiExtra) {
     const p = G().floorScoped(pRaw);
     const host = document.createElement("div");
@@ -176,8 +241,9 @@
     const bb = G().projectBBox(p);
     if (bb) cv.fit(bb, 0.07);
     // print: печатные пороги детализации и имя линии у каждой точки (см. CFG.lodDimKPrint)
-    EP.Plan.Render.draw(cv, p, Object.assign({ print: true }, uiExtra || {}));
+    EP.Plan.Render.draw(cv, p, Object.assign({ print: true }, { symbolScale: pdfScale }, uiExtra || {}));
     if (uiExtra && uiExtra.freeDims) freeDimsOverlay(cv, p);
+    printCallouts(cv, p);
     ["grid", "underlay"].forEach((n) => { const gl = cv.layers[n]; while (gl.firstChild) gl.removeChild(gl.firstChild); });
     // ИСТИННЫЙ МАСШТАБ ЧЕРТЕЖА (признак проф. документа, а не картинки «во всю ширину»):
     // viewBox после fit() — в САНТИМЕТРАХ проекта, поэтому физический размер на бумаге =
@@ -1634,8 +1700,8 @@
   }
   function pdfScalePreview(p) {
     p = pdfProject(p);
-    const card = firstUnfoldSample(p);
-    return card ? `<div class="ep-plan-pdfpreview">${card}</div>` : `<div class="ep-plan-modehint">Нет точек на стенах для превью — масштаб всё равно применится ко всем развёрткам.</div>`;
+    const card = buildSvg(p).replace("<svg ", '<svg style="width:100%;height:auto;max-height:300px" ') + (firstUnfoldSample(p) || "");
+    return card ? `<div class="ep-plan-pdfpreview">${card}</div>` : `<div class="ep-plan-modehint">Нет точек на стенах для превью — масштаб применится к плану и развёрткам.</div>`;
   }
   // строка раздела в шторке 📄: чекбокс + сколько листов он даст (0 листов — раздел
   // остаётся в списке, но помечен «нет данных», чтобы было видно, ПОЧЕМУ его нет в альбоме)
@@ -1660,11 +1726,11 @@
       <button type="button" class="ep-plan-secrow ep-clickable ${pdfLegend ? "on" : ""}" data-pxp-legend aria-pressed="${pdfLegend}"><i>${pdfLegend ? "✓" : ""}</i><span>Отдельная страница условных обозначений</span><b>${out.n.legend || 0} л.</b></button>
       <div class="ep-plan-secs">${SECTIONS.map((s) => secRowHtml(s, out.n[s.id] || 0)).join("")}</div>
       <div class="ep-plan-modehint">Полный альбом на квартиру — это 20+ листов. Сними лишние разделы: монтажнику на объект обычно нужны только развёртки, снабженцу — спецификация. Выбор запоминается на этом устройстве.</div>
-      <div class="ep-plan-srow">Масштаб постов на развёртках:
+      <div class="ep-plan-srow">Масштаб символов и подписей:
         <input type="range" min="20" max="220" value="${pct}" data-pxp-scale class="ep-plan-unfslider">
         <b data-pxp-scaleval>${pct}%</b>
       </div>
-      <div class="ep-plan-modehint">Меняет размер символов/подписей НА РАЗВЁРТКАХ СТЕН в PDF — сам план и физические размеры не меняются.</div>
+      <div class="ep-plan-modehint">Меняет значки и подписи на печатном плане и развёртках. Размеры комнат и трассы сохраняются. QF и высота — на общей выноске.</div>
       <div class="ep-plan-srow">Формат листа:
         ${Object.keys(PAGE).map((f) => `<button type="button" class="ep-plan-chip ep-clickable ${pdfFormat === f ? "on" : ""}" data-pxp-fmt="${f}">${f}</button>`).join("")}
       </div>
