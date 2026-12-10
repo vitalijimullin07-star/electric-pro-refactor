@@ -1623,32 +1623,73 @@
 
   // Печатные выноски: чистая раскладка прямоугольников, без изменения модели.
   // При нехватке места резервируем внешнюю колонку, а не накладываем подписи.
+  // Проверка всего прямоугольника, включая вогнутые комнаты: вершина комнаты
+  // внутри прямоугольника означает, что угол стены врезается в подпись.
+  G.printBoxInRoom = (b, points) => {
+    if (!points || points.length < 3) return false;
+    const corners = [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h }];
+    if (!corners.every(p => G.pointInPolygon(p, points))) return false;
+    return !points.some(p => p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h);
+  };
   G.placePrintCallouts = (items, obstacles, bounds, gap) => {
     const used = obstacles.map(b => Object.assign({}, b)), out = [];
     const pad = Math.max(0.1, gap || 1);
     const hit = (a, b) => a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
     let right = bounds.x + bounds.w;
     used.forEach(b => { right = Math.max(right, b.x + b.w); });
-    const outsideX = right + pad * 4;
+    items.forEach(item => { if (item.manual && Number.isFinite(item.manual.x)) right = Math.max(right, item.manual.x + item.w); });
+    let outsideX = right + pad * 4, columnWidth = 0;
     let outsideY = bounds.y + pad;
-    items.forEach(item => {
+    items.slice().sort((a, b) => Number(!!b.manual) - Number(!!a.manual)).forEach(item => {
       let best = null;
-      const step = Math.max(item.h + pad, pad * 4);
-      // Рядом с прибором: сначала справа/слева, затем выше/ниже и диагонали.
-      for (let ring = 1; ring <= 12 && !best; ring++) {
+      const valid = box => !used.some(b => hit(box, b));
+      const inBounds = b => b.x >= bounds.x + pad && b.y >= bounds.y + pad && b.x + b.w <= bounds.x + bounds.w - pad && b.y + b.h <= bounds.y + bounds.h - pad;
+      const makeBox = (x, y) => ({ x, y, w: item.w, h: item.h });
+      // Ручное место имеет приоритет, но не разрешает перекрыть чужой текст.
+      if (item.manual && Number.isFinite(item.manual.x) && Number.isFinite(item.manual.y)) {
+        const box = makeBox(item.manual.x, item.manual.y);
+        const limit = item.manual.bounds || bounds;
+        const inside = box.x >= limit.x + pad && box.y >= limit.y + pad && box.x + box.w <= limit.x + limit.w - pad && box.y + box.h <= limit.y + limit.h - pad;
+        if (inside && valid(box)) best = Object.assign(box, { manual: true });
+      }
+      if (!best && item.home) {
+        const box = makeBox(item.home.x, item.home.y);
+        if (inBounds(box) && valid(box)) best = box;
+      }
+      const step = Math.max(item.h + pad, pad * 4), candidates = [];
+      for (let ring = 1; ring <= 12; ring++) {
         const d = ring * step;
-        const candidates = [[item.x + d, item.y - item.h / 2], [item.x - d - item.w, item.y - item.h / 2],
+        [[item.x + d, item.y - item.h / 2], [item.x - d - item.w, item.y - item.h / 2],
           [item.x - item.w / 2, item.y + d], [item.x - item.w / 2, item.y - d - item.h],
           [item.x + d, item.y + d], [item.x - d - item.w, item.y + d],
-          [item.x + d, item.y - d - item.h], [item.x - d - item.w, item.y - d - item.h]];
-        for (const [x, y] of candidates) {
-          const box = { x, y, w: item.w, h: item.h };
-          if (x < bounds.x + pad || y < bounds.y + pad || x + item.w > bounds.x + bounds.w - pad || y + item.h > bounds.y + bounds.h - pad) continue;
-          if (!used.some(b => hit(box, b))) { best = box; break; }
+          [item.x + d, item.y - d - item.h], [item.x - d - item.w, item.y - d - item.h]].forEach(([x, y]) => {
+            const box = makeBox(x, y); if (!inBounds(box)) return;
+            const inside = item.room && G.printBoxInRoom(box, item.room);
+            const distance = Math.hypot(x + item.w / 2 - item.x, y + item.h / 2 - item.y);
+            candidates.push({ box, score: distance + (item.room && !inside ? bounds.w + bounds.h : 0) });
+          });
+      }
+      // Узкие свободные промежутки внутри своей комнаты могут не попасть на лучи.
+      // Дополняем их компактной сеткой, сохраняя сортировку по расстоянию.
+      if (item.room) {
+        const xs = item.room.map(p => p.x), ys = item.room.map(p => p.y);
+        const dx = Math.max(item.w / 2, pad * 2), dy = Math.max(item.h / 2, pad * 2);
+        const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+        const count = Math.max(1, Math.ceil((x1 - x0) / dx) * Math.ceil((y1 - y0) / dy));
+        const stride = Math.max(1, Math.sqrt(count / 400));
+        for (let y = y0 + pad; y + item.h < y1; y += dy * stride) for (let x = x0 + pad; x + item.w < x1; x += dx * stride) {
+          const box = makeBox(x, y);
+          if (inBounds(box) && G.printBoxInRoom(box, item.room)) candidates.push({ box, score: Math.hypot(x + item.w / 2 - item.x, y + item.h / 2 - item.y) });
         }
       }
+      candidates.sort((a, b) => a.score - b.score);
+      if (!best) { const choice = candidates.find(c => valid(c.box)); if (choice) best = choice.box; }
       if (!best) {
+        if (outsideY + item.h > bounds.y + bounds.h && outsideY > bounds.y + pad) {
+          outsideX += columnWidth + pad * 4; outsideY = bounds.y + pad; columnWidth = 0;
+        }
         best = { x: outsideX, y: outsideY, w: item.w, h: item.h };
+        columnWidth = Math.max(columnWidth, item.w);
         outsideY += item.h + pad * 2;
       }
       used.push(best); out.push(Object.assign({ id: item.id }, best));
