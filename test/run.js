@@ -12530,6 +12530,31 @@ test("фото: deleteProject чистит кэш фото своего прое
     });
   }
 
+  test("печатные выноски: плотные подписи не пересекаются и не меняют исходные данные", () => {
+    const items = Array.from({ length: 60 }, (_, i) => ({ id: "p" + i, x: 100 + i % 4, y: 100, w: 25 + i % 3, h: 16 }));
+    const obstacles = [{ x: 80, y: 80, w: 40, h: 40 }, { x: 0, y: 20, w: 200, h: 12 }];
+    const before = JSON.stringify([items, obstacles]);
+    const placed = G.placePrintCallouts(items, obstacles, { x: 0, y: 0, w: 200, h: 200 }, 2);
+    eq(placed.length, items.length);
+    const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    placed.forEach((box, i) => {
+      ok(!obstacles.concat(placed.slice(i + 1)).some(b => overlap(box, b)), "нет пересечения " + box.id);
+    });
+    eq(JSON.stringify([items, obstacles]), before);
+    eq(JSON.stringify(G.placePrintCallouts(items, obstacles, { x: 0, y: 0, w: 200, h: 200 }, 2)), JSON.stringify(placed), "детерминированная раскладка");
+  });
+  test("печатные выноски: при заполненном плане подписи уходят во внешнюю колонку", () => {
+    const boxes = G.placePrintCallouts([{ id: "a", x: 10, y: 10, w: 20, h: 10 }, { id: "b", x: 10, y: 10, w: 50, h: 15 }],
+      [{ x: -5, y: -5, w: 110, h: 110 }], { x: 0, y: 0, w: 100, h: 100 }, 2);
+    ok(boxes[0].x > 105 && boxes[1].x > 105, "вне всех препятствий");
+    ok(boxes[1].y > boxes[0].y + boxes[0].h, "раздельные строки");
+  });
+  test("печатные выноски: свободное место рядом используется без внешней колонки", () => {
+    const boxes = G.placePrintCallouts([{ id: "a", x: 50, y: 50, w: 20, h: 10 }], [], { x: 0, y: 0, w: 100, h: 100 }, 1);
+    ok(boxes[0].x >= 0 && boxes[0].x + boxes[0].w <= 100);
+    ok(boxes[0].y >= 0 && boxes[0].y + boxes[0].h <= 100);
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);

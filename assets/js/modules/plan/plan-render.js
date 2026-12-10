@@ -1454,7 +1454,8 @@
     // значки на дальнем обзоре — в размере плана (CFG.symFullK); все размеры значка ниже
     // считаются от k и sw, поэтому внутри цикла это «масштаб значка», а не холста (кэш и
     // масштаб-без-пересборки работают с ним же — геометрия значка от него зависит линейно)
-    const symF = noLod ? 1 : symScaleOf(k);
+    const printSymbolScale = ui && ui.print ? Math.max(0.2, Math.min(2.2, Number(ui.symbolScale) || 1)) : 1;
+    const symF = (noLod ? 1 : symScaleOf(k)) * printSymbolScale;
     const kSym = k * symF, swSym = sw * symF;
     (anyEls ? (project.elements || []) : []).forEach((elem) => {
       const k = kSym, sw = swSym;
