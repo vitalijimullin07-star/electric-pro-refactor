@@ -12,6 +12,8 @@
     window:    { name: "Окно",        glyph: "Ок", layer: "labels", h: 90, opening: true },
     socket:    { name: "Розетка",     glyph: "Р",  layer: "power", h: 30 },
     switch:    { name: "Выключатель", glyph: "В",  layer: "light", h: 90 },
+    zigbee:    { name: "Кнопка Zigbee", glyph: "КЗ", layer: "light", h: 90, targets: true, ownLine: true },
+    relay:     { name: "Реле Zigbee", glyph: "РЗ", layer: "light", h: null, free: true },
     light:     { name: "Свет",        glyph: "С",  layer: "light", h: null, free: true },
     bra:       { name: "Бра",         glyph: "Бра", layer: "light", h: 170 },
     track:     { name: "Трек",        glyph: "Трек", layer: "light", h: null, free: true },
@@ -87,6 +89,7 @@
   // разновидности точки (el.kind) — свои подписи на значке, своя чистовая работа, а у
   // аварийного светильника и вентилятора с таймером — 4 жилы на хопе (G.fourCore)
   const KINDS = {
+    zigbee: [["", "Батарейка"], ["mains", "Питание 220 В"]],
     socket: [["", "Обычная"], ["ip44", "IP44"], ["usb", "USB-C"], ["smart", "Умная (Zigbee)"], ["ups", "От ИБП"]],
     output: [["", "Обычный"], ["reserve", "Резерв"]],
     light: [["", "Потолочный"], ["spot", "Точечный"], ["pendant", "Подвесной"], ["linear", "Линейный"], ["outdoor", "Наружный"], ["emergency", "Аварийный"]],
@@ -110,7 +113,7 @@
   const vibrate = (pattern) => { try { navigator.vibrate && navigator.vibrate(pattern); } catch (e) {} };
   const BLOCK_TYPES = ["socket", "switch", "tv", "internet"]; // что можно ставить в рамку
   // электропалитра — без дверей/окон (они в отдельном инструменте «Проёмы»)
-  const PALETTE_TYPES = Object.keys(TYPES).filter((k) => !TYPES[k].opening);
+  const PALETTE_TYPES = Object.keys(TYPES).filter((k) => !TYPES[k].opening && k !== "relay");
   const T = {
     palette: "Палитра", progress: "Смонтировано",
     paletteHint: "Выбери тип — палитра свернётся вниз, и можно ставить точки тапом по плану. Вернуть палитру — кнопка ︿ в правом нижнем углу.",
@@ -564,8 +567,8 @@
         ${el.wallId ? `<span>· ${isBeamEl ? "перегородка" : "стена " + esc(el.wallId.split(":")[1] * 1 + 1)} (${wallLen} см)</span>` : "· свободно"}
         <span class="ep-plan-flex"></span>${editorOverlay ? `<button type="button" class="ep-plan-mini ep-clickable" data-pe-ovclose aria-label="Закрыть редактор">✕</button>` : ""}</div>
       <div class="ep-plan-srow ep-plan-s2">
-        ${el.wallId ? `<label>${T.offset}<input id="ep-pe-off" type="number" inputmode="numeric" min="0" max="${wallLen}" value="${Math.round(el.offset)}" data-draft></label>` : ""}
-        <label>${T.height}<input id="ep-pe-h" type="number" inputmode="numeric" min="0" value="${Math.round(el.height)}" data-draft></label>
+        ${el.wallId ? `<label>${T.offset}<input id="ep-pe-off" type="number" inputmode="numeric" min="0" max="${wallLen}" value="${Math.round(el.offset)}" ${el.type === "relay" && (el.params || {}).position !== "manual" ? "disabled" : ""} data-draft></label>` : ""}
+        <label>${T.height}<input id="ep-pe-h" type="number" inputmode="numeric" min="0" value="${Math.round(el.height)}" ${el.type === "relay" && (el.params || {}).position !== "manual" ? "disabled" : ""} data-draft></label>
       </div>
       ${isBeamEl ? `<div class="ep-plan-srow">${T.beamSide}
         <button type="button" class="ep-plan-chip ep-clickable" data-pe-beamside="1">${T.beamSideFlip}</button>
@@ -573,7 +576,7 @@
       <div class="ep-plan-srow">${T.presets}
         ${[hp.socket, hp.switch, hp.kitchen].map((v) => `<button type="button" class="ep-plan-chip ep-clickable" data-pe-preset="${v}">${v}</button>`).join("")}
       </div>
-      ${circuitRow(el)}
+      ${el.type === "relay" ? "" : circuitRow(el)}
       ${editorOverlay ? "" : routeRowHtml(el, armed)}
       ${EP.Plan.Circuits ? EP.Plan.Circuits.chainHtml(p, el) : ""}
       ${t.layerChoice ? outLayerRow(el) : ""}
@@ -582,6 +585,7 @@
       ${t.dev ? devRow(el) : ""}
       ${ledRow(el)}
       ${wireRow(el)}
+      ${zigbeeRow(el)}
       ${el.type === "switch" ? switchKindRow(el) + switchKeysRow(el) + switchChainRow(el) + (el.chainNext ? "" : switchTargetRow(el)) : ""}
       ${t.targets ? switchTargetRow(el) : ""}
       ${t.feedChoice ? feedRow(el) : ""}
@@ -824,6 +828,27 @@
     if (mates.length !== 1 || mates[0].id !== el.id) return null;
     return (p.circuits || []).find((c) => c.id === el.circuitId) || null;
   }
+  function zigbeeRow(el) {
+    const p = core().project;
+    if (el.type === "relay") {
+      const owner = p.elements.find((e) => e.id === (el.params || {}).buttonId);
+      const manual = (el.params || {}).position === "manual";
+      return `<div class="ep-plan-srow"><b>${esc(G().zigbeeLabel(p, el))}</b>
+        ${owner ? `<button type="button" class="ep-plan-chip ep-clickable" data-pe-control-open="${esc(owner.id)}">К кнопке</button>` : ""}</div>
+        <div class="ep-plan-srow">Место:
+          <button type="button" class="ep-plan-chip ep-clickable ${manual ? "" : "on"}" data-pe-control-place="auto">По правилу</button>
+          <button type="button" class="ep-plan-chip ep-clickable ${manual ? "on" : ""}" data-pe-control-place="manual">Указать вручную</button>
+        </div><div class="ep-plan-modehint">Одно реле — в подрозетнике кнопки; несколько — у выводов света. Для переноса выбери «Указать вручную». Линия задаётся у кнопки.</div>`;
+    }
+    if (el.type !== "zigbee") return "";
+    const each = (el.params || {}).relayMode === "each";
+    return `<div class="ep-plan-srow"><b>${esc(G().zigbeeLabel(p, el))}</b></div>
+      <div class="ep-plan-srow">Реле:
+        <button type="button" class="ep-plan-chip ep-clickable ${each ? "" : "on"}" data-pe-control-mode="all">Одно на весь свет</button>
+        <button type="button" class="ep-plan-chip ep-clickable ${each ? "on" : ""}" data-pe-control-mode="each">У каждого вывода</button>
+      </div><div class="ep-plan-modehint">Выбери свет ниже. Реле появятся автоматически. Первая цифра — номер кнопки, вторая — число её реле. Радиосвязь показывается пунктиром.</div>
+      <div class="ep-plan-srow">${G().zigbeeRelays(p, el).map((r, i) => `<button type="button" class="ep-plan-chip ep-clickable" data-pe-control-open="${esc(r.id)}">Реле ${i + 1}</button>`).join("")}</div>`;
+  }
   function kindRow(el) {
     const list = KINDS[el.type];
     if (!list) return "";
@@ -1032,7 +1057,8 @@
     const p = core().project;
     const roomId = el.wallId ? String(el.wallId).split(":")[0] : null;
     const pool = roomId ? G().elementsInRoom(p, roomId) : p.elements;
-    const opts = pool.filter((e) => e.id !== el.id && SW_TARGET_TYPES[e.type]);
+    const opts = pool.filter((e) => e.id !== el.id && SW_TARGET_TYPES[e.type] &&
+      (el.type !== "zigbee" || (G().zigbeeTarget(e) && G().sameFloor(p, el, e))));
     const keys = (el.swKind || "normal") !== "normal" ? 1 : Math.max(1, el.keys || 1);
     const rows = [];
     for (let ki = 0; ki < keys; ki++) {
@@ -1042,7 +1068,7 @@
       const manualIds = G().targetIdsOf ? G().targetIdsOf(el, ki) : [];
       const hasManual = manualIds.length > 0;
       const auto = G().switchTarget ? G().switchTarget(p, el, ki) : null; // с учётом текущих ручных
-      const label = keys > 1 ? `${T.swTarget} клавиша ${ki + 1}:` : T.swTarget;
+      const label = el.type === "zigbee" ? "Свет через реле:" : keys > 1 ? `${T.swTarget} клавиша ${ki + 1}:` : T.swTarget;
       // ручные цели из ДРУГИХ комнат не попадают в opts (пул комнаты) — показываем каждую
       // отдельным подсвеченным чипом, иначе назначение выглядело бы потерянным
       const foreign = manualIds.filter((id) => !opts.some((e) => e.id === id)).map((id) => {
@@ -1050,7 +1076,7 @@
         return fe ? `<button type="button" class="ep-plan-chip ep-clickable on" data-pe-target="${ki}:${esc(id)}">${esc((TYPES[fe.type] || {}).glyph || "?")} ✓</button>` : "";
       }).join("");
       rows.push(`<div class="ep-plan-srow">${label}${manualIds.length > 1 ? ` <span class="ep-plan-dim">(${manualIds.length})</span>` : ""}
-        <button type="button" class="ep-plan-chip ep-clickable ${!hasManual ? "on" : ""}" data-pe-target="${ki}:auto">${T.swAuto}${!hasManual && auto ? " → " + esc((TYPES[auto.type] || {}).glyph || "") : ""}</button>
+        <button type="button" class="ep-plan-chip ep-clickable ${!hasManual ? "on" : ""}" data-pe-target="${ki}:auto">${el.type === "zigbee" ? "Снять выбор" : T.swAuto}${!hasManual && auto ? " → " + esc((TYPES[auto.type] || {}).glyph || "") : ""}</button>
         <button type="button" class="ep-plan-chip ep-clickable" data-pe-picktarget="${ki}">${T.swPick}</button>${foreign}
         ${opts.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${manualIds.indexOf(e.id) >= 0 ? "on" : ""}" data-pe-target="${ki}:${esc(e.id)}">${esc((TYPES[e.type] || {}).glyph || "?")} ${Math.round(e.params ? (e.params.x || 0) : e.offset)}</button>`).join("")}
       </div>`);
@@ -1353,7 +1379,7 @@
       poolQueueSave({ v: 1, items: [] }); S.pool = null; sheetPalette(true); return;
     }
     if ((b = t.closest("[data-pe-otype]"))) { S.openType = b.getAttribute("data-pe-otype"); sheetOpenings(true); rooms().collapseSheet(); return; } // как и палитра точек — свернуть вниз, холст свободен
-    if ((b = t.closest("[data-pe-preset]"))) { const i = $("#ep-pe-h"); if (i) i.value = b.getAttribute("data-pe-preset"); return; }
+    if ((b = t.closest("[data-pe-preset]"))) { const i = $("#ep-pe-h"); if (i && !i.disabled) i.value = b.getAttribute("data-pe-preset"); return; }
     if ((b = t.closest("[data-pe-riser-make]"))) {
       const c = core(), el = current(); if (!el || el.type !== "riser") return;
       const fid = b.getAttribute("data-pe-riser-make");
@@ -1439,9 +1465,17 @@
       c.commit(); el.layer = b.getAttribute("data-pe-outlayer"); c.persist("elem-outlayer"); openEditor(el); return;
     }
     if ((b = t.closest("[data-pe-target]"))) {
-      const c = core(), el = current(); if (!el || el.type !== "switch") return;
+      const c = core(), el = current(); if (!el || (el.type !== "switch" && el.type !== "zigbee")) return;
       const [kiStr, val] = b.getAttribute("data-pe-target").split(":");
       const ki = Number(kiStr) || 0;
+      if (val !== "auto") {
+        const candidate = c.project.elements.find((e) => e.id === val);
+        if (el.type === "zigbee" && (!G().zigbeeTarget(candidate) || !G().sameFloor(c.project, el, candidate))) return;
+        const conflict = candidate && G().zigbeeConflict(c.project, el, candidate);
+        if (!G().allTargetIds(el).includes(val) && conflict && (el.type === "zigbee" || conflict.type === "zigbee")) {
+          toast("Этот свет уже назначен другому управляющему устройству. Сначала сними прежнее назначение."); return;
+        }
+      }
       c.commit();
       el.targetIds = el.targetIds || [];
       // МУЛЬТИВЫБОР: чип цели тоглит её в списке клавиши, «Авто» — снимает все ручные.
@@ -1466,10 +1500,26 @@
       // назначение цели клавиши ТАПОМ по плану: вооружаем одноразовый режим выбора в
       // plan-rooms (armTargetPick), он сам закрывает шторку, ловит следующий тап и
       // возвращает редактор этой точки с уже назначенной целью
-      const el = current(); if (!el || el.type !== "switch") return;
+      const el = current(); if (!el || (el.type !== "switch" && el.type !== "zigbee")) return;
       const ki = Number(b.getAttribute("data-pe-picktarget")) || 0;
       if (rooms().armTargetPick) rooms().armTargetPick(el.id, ki);
       return;
+    }
+    if ((b = t.closest("[data-pe-control-open]"))) {
+      const target = core().project.elements.find((e) => e.id === b.getAttribute("data-pe-control-open"));
+      if (target) openEditor(target);
+      return;
+    }
+    if ((b = t.closest("[data-pe-control-mode]"))) {
+      const c = core(), el = current(); if (!el || el.type !== "zigbee") return;
+      c.commit(); el.params.relayMode = b.getAttribute("data-pe-control-mode") === "each" ? "each" : "all";
+      c.persist("elem-control"); openEditor(el, { keepView: true }); return;
+    }
+    if ((b = t.closest("[data-pe-control-place]"))) {
+      const c = core(), el = current(); if (!el || el.type !== "relay") return;
+      if (b.getAttribute("data-pe-control-place") === "manual") { rooms().armRelayPick(el.id); return; }
+      c.commit(); el.params.position = "auto";
+      c.persist("elem-control"); openEditor(el, { keepView: true }); return;
     }
     if ((b = t.closest("[data-pe-swkind]"))) {
       const c = core(), el = current(); if (!el || el.type !== "switch") return;
@@ -1729,12 +1779,13 @@
   // копия точки со сдвигом на 30см (вдоль стены — по offset, свободная — по x/y);
   // для быстрого меню по долгому нажатию (см. plan-rooms.js onCanvasLongPress)
   function duplicateElement(el) {
-    if (!el) return null;
+    if (!el || el.type === "relay") return null;
     const c = core(), p = c.project;
     c.commit();
     const copy = JSON.parse(JSON.stringify(el));
     copy.id = EP.Plan.Core.uid("el");
     copy.status = "planned";
+    if (copy.type === "zigbee") { delete copy.params.number; copy.targetIds = []; copy.targetId = null; }
     if (copy.wallId) {
       const w = G().wallById(p, copy.wallId);
       copy.offset = Math.min(w ? Math.max(0, w.len - 1) : copy.offset, copy.offset + 30);
@@ -1751,6 +1802,9 @@
   // (S Pen/Apple Pencil, pointerType "eraser") прямо по точке на плане
   function deleteElement(el) {
     if (!el) return;
+    if (el.type === "relay" && (el.params || {}).buttonId) {
+      toast("Убери назначение света в карточке кнопки Zigbee, чтобы удалить её реле."); return;
+    }
     if (!confirm(T.confirmDel)) return;
     const c = core();
     c.commit();
@@ -1772,5 +1826,5 @@
   }
 
   EP.Plan = EP.Plan || {};
-  EP.Plan.Elements = { TYPES, OPEN_TYPES, CFG, SW_TARGET_TYPES, onModeEnter, onOpeningModeEnter, selectType, placeAt, placeOpening, openFitMsg, hoverSnapPoint, openingNum, hitAt, openEditor, openStatusCard, closeEditorOverlay, openPanelEditor, openOpeningEditor, openingFlipFor, openingBox, selectedId, deselect, deleteElement, duplicateElement, circuitRow, assignNewCircuit, syncTargetCircuit, riserMate, afterAssign, afterTargetLink };
+  EP.Plan.Elements = { kindName: (el) => ((KINDS[el.type] || []).find(([k]) => k === (el.kind || "")) || [null, ""])[1], TYPES, OPEN_TYPES, CFG, SW_TARGET_TYPES, onModeEnter, onOpeningModeEnter, selectType, placeAt, placeOpening, openFitMsg, hoverSnapPoint, openingNum, hitAt, openEditor, openStatusCard, closeEditorOverlay, openPanelEditor, openOpeningEditor, openingFlipFor, openingBox, selectedId, deselect, deleteElement, duplicateElement, circuitRow, assignNewCircuit, syncTargetCircuit, riserMate, afterAssign, afterTargetLink };
 })();
