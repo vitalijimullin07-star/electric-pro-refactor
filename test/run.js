@@ -12698,6 +12698,39 @@ test("фото: deleteProject чистит кэш фото своего прое
     });
   }
 
+  test("печать: выноска предпочитает свою комнату ближайшему месту снаружи", () => {
+    const room = G.rectPoints(0, 0, 100, 100);
+    const result = G.placePrintCallouts([{ id: "a", x: 2, y: 50, w: 18, h: 10, room }], [], { x: -100, y: -100, w: 300, h: 300 }, 1);
+    ok(G.printBoxInRoom(result[0], room));
+  });
+  test("печать: вогнутый угол комнаты нельзя перекрыть прямоугольником", () => {
+    const room = [{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:60,y:100},{x:60,y:40},{x:40,y:40},{x:40,y:100},{x:0,y:100}];
+    ok(!G.printBoxInRoom({ x: 20, y: 20, w: 60, h: 60 }, room));
+    ok(G.printBoxInRoom({ x: 5, y: 5, w: 20, h: 20 }, room));
+  });
+  test("печать: ручное место резервируется раньше автоматических подписей", () => {
+    const result = G.placePrintCallouts([{ id: "auto", x: 50, y: 50, w: 20, h: 10 },
+      { id: "manual", x: 50, y: 50, w: 20, h: 10, manual: { x: 61, y: 45 } }], [], { x: 0, y: 0, w: 200, h: 200 }, 1);
+    const fixed = result.find(x => x.id === "manual"), auto = result.find(x => x.id === "auto");
+    eq(fixed.x, 61); eq(fixed.y, 45); ok(fixed.manual);
+    ok(!(auto.x < fixed.x + fixed.w && auto.x + auto.w > fixed.x && auto.y < fixed.y + fixed.h && auto.y + auto.h > fixed.y));
+  });
+  test("печать: ручное место поверх объекта отвергается", () => {
+    const result = G.placePrintCallouts([{ id: "a", x: 50, y: 50, w: 20, h: 10, manual: { x: 20, y: 20 } }],
+      [{ x: 10, y: 10, w: 40, h: 40 }], { x: 0, y: 0, w: 200, h: 200 }, 1);
+    ok(!result[0].manual); ok(result[0].x !== 20 || result[0].y !== 20);
+  });
+  test("печать: размер остаётся на месте, если исходная позиция свободна", () => {
+    const result = G.placePrintCallouts([{ id: "dim", x: 50, y: 50, w: 20, h: 10, home: { x: 40, y: 45 } }], [], { x: 0, y: 0, w: 100, h: 100 }, 1);
+    eq(result[0].x, 40); eq(result[0].y, 45);
+  });
+  test("печать: переполнение подписей создаёт колонки, а не бесконечно высокий лист", () => {
+    const items = Array.from({length: 30}, (_, i) => ({ id: String(i), x: 50, y: 50, w: 20, h: 10 }));
+    const result = G.placePrintCallouts(items, [{ x: 0, y: 0, w: 100, h: 100 }], { x: 0, y: 0, w: 100, h: 100 }, 1);
+    ok(result.every(r => r.y + r.h <= 100));
+    ok(new Set(result.map(r => r.x)).size > 1);
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);
