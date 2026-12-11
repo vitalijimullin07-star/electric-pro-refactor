@@ -91,6 +91,7 @@
 
 ### Клавиши и проходные цепочки
 - Codex, main `36939aa83cfac7ce1d0aa2aa179e3f09dc5c9b97`, ветка `codex/lighting-keys`. Распределение света и направление связей. plan-geometry.js, plan-elements.js, plan-rooms.js, plan-render.js, plan-export.js, plan-routes.js по необходимости, тесты, гайд, журнал.
+- 11.12.2026 — Codex, #330, `a031e0a`, группы 4+3 и порядок проходных, 772 теста и PDF в Chromium.
 
 ### Привязка к ближайшей стене
 - Codex, main `eca085aba3dbbe41f55db6344d5ced3baa5f38ec`, ветка `codex/plan-wall-offsets`. Прямые размеры по внутренним граням. plan-geometry.js, plan-export.js, тесты, гайд, журнал. Отдельно далее управление светом.
@@ -522,6 +523,8 @@
 - Обновлено: 19.11.2026, Claude.
 
 ## История
+
+- 11.12.2026 — Codex, #330, `a031e0a`, группы 4+3 и порядок проходных, 772 теста и PDF в Chromium.
 
 - 11.12.2026 — Codex, #329, `8b44c70`, размеры по внутренним граням, 770 тестов и 11 листов в Chromium.
 
