@@ -12828,6 +12828,20 @@ test("фото: deleteProject чистит кэш фото своего прое
     eq(G.dimensionLabel(wall[0]), "→35");
   });
 
+  test("сохранённый путь света через первое звено требует пересчёта", () => {
+    const {EP: ep} = loadPlan(), p = ep.Plan.Core.createProject("цепь");
+    const a = {type:"switch",id:"a",swKind:"pass",chainNext:"b",keys:3};
+    const b = {type:"switch",id:"b",swKind:"pass",keys:3,targetIds:["x","y","z"]};
+    p.elements.push(a,b,...["x","y","z"].map(id=>({id,type:"light"})));
+    p.routes.push({fromId:"b",toId:"a"},{fromId:"x",toId:"a"},{fromId:"y",toId:"b"},{fromId:"z",toId:"b"});
+    eq(ep.Plan.Routes.controlIssues(p).join(), "x");
+    eq(ep.Plan.Routes.routeStatus(p).code, "stale");
+    p.routes[1].toId="b";
+    eq(ep.Plan.Routes.controlIssues(p).length,0);
+    eq(G.lightLabels(p,ep.Plan.Export.numbered(p)).get("z"),"В2·К3");
+    eq(G.switchGroup(p,b).length,2);
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);

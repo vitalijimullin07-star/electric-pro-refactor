@@ -213,6 +213,10 @@
       const inChain = new Set();
       sws.forEach((e) => { if (e.chainNext && byId.has(e.chainNext)) inChain.add(e.chainNext); });
       sws.forEach((e) => {
+        const nextSwitch = byId.get(e.chainNext);
+        if (nextSwitch && (!G().chainSw(e) || !G().chainSw(nextSwitch) || (e.keys || 1) !== (nextSwitch.keys || 1))) {
+          issues.push({ id: e.id, msg: "Проверь тип и число клавиш соседних звеньев." }); badIds.add(e.id);
+        }
         if (!e.chainNext && !inChain.has(e.id)) return;           // одиночный выключатель
         const seen = new Set([e.id]);
         let cur = byId.get(e.chainNext);
@@ -225,8 +229,7 @@
         // последнее звено (chainNext пуст) обязано вести к лампе — иначе цепочка вникуда
         if (!e.chainNext) {
           const tid = (G().allTargetIds ? G().allTargetIds(e) : [])[0];
-          const auto = G().switchTarget ? G().switchTarget(p, e, 0) : null;
-          if (!tid && !auto) { issues.push({ id: e.id, msg: "Последнее звено цепочки проходных ни на что не назначено — свет включать нечем." }); badIds.add(e.id); }
+          if (!tid) { issues.push({ id: e.id, msg: "Последнее звено цепочки проходных ни на что не назначено — свет включать нечем." }); badIds.add(e.id); }
         }
       });
     }
@@ -234,6 +237,10 @@
     // дойти до щита. Кольцо без щита и трасса к удалённому объекту раньше проходили проверку
     // молча («все точки соединены трассами»), а смета считала по ним метраж
     const RT = EP.Plan.Routes;
+    for (const id of RT?.controlIssues?.(p) || []) {
+      issues.push({ id, msg: "Трасса расходится с проходной цепочкой. Проверь звенья и нажми «Пересчитать»." });
+      badIds.add(id);
+    }
     if (RT && RT.feedIssues) {
       const elById = new Map((p.elements || []).map((e) => [e.id, e]));
       const TYn = (EP.Plan.Elements && EP.Plan.Elements.TYPES) || {};

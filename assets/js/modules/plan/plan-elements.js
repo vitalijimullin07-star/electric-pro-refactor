@@ -1004,9 +1004,9 @@
       ${SW_KINDS.map(([v, lk]) => `<button type="button" class="ep-plan-chip ep-clickable ${(el.swKind || "normal") === v ? "on" : ""}" data-pe-swkind="${v}">${esc(T[lk])}</button>`).join("")}
     </div>`;
   }
-  // клавиши (1-3) — только у обычного (проходной/перекрёстный всегда 1 клавиша цепочки)
+  // Для связанных выключателей число клавиш меняется сразу по цепочке.
   function switchKeysRow(el) {
-    if ((el.swKind || "normal") !== "normal") return ""; // проходной/перекрёстный/диммер — одна клавиша
+    if (el.swKind === "dimmer") return "";
     return `<div class="ep-plan-srow">${T.swKeysLbl}
       ${[1, 2, 3].map((n) => `<button type="button" class="ep-plan-chip ep-clickable ${(el.keys || 1) === n ? "on" : ""}" data-pe-swkeys="${n}">${n}</button>`).join("")}
     </div>`;
@@ -1059,7 +1059,7 @@
     const pool = roomId ? G().elementsInRoom(p, roomId) : p.elements;
     const opts = pool.filter((e) => e.id !== el.id && SW_TARGET_TYPES[e.type] &&
       (el.type !== "zigbee" || (G().zigbeeTarget(e) && G().sameFloor(p, el, e))));
-    const keys = (el.swKind || "normal") !== "normal" ? 1 : Math.max(1, el.keys || 1);
+    const keys = el.swKind === "dimmer" ? 1 : Math.max(1, el.keys || 1);
     const numbers = EP.Plan.Export?.numbered(p) || new Map();
     const tag = e => numbers.get(e.id) || ((TYPES[e.type] || {}).glyph || "?") + " №" + (p.elements.indexOf(e) + 1);
     const rows = [];
@@ -1078,7 +1078,7 @@
         return fe ? `<button type="button" class="ep-plan-chip ep-clickable on" data-pe-target="${ki}:${esc(id)}">${esc(tag(fe))} ✓</button>` : "";
       }).join("");
       rows.push(`<div class="ep-plan-srow">${label}${keys > 1 || manualIds.length > 1 ? ` <span class="ep-plan-dim">(${manualIds.length})</span>` : ""}
-        <button type="button" class="ep-plan-chip ep-clickable ${!hasManual ? "on" : ""}" data-pe-target="${ki}:auto">${el.type === "zigbee" ? "Снять выбор" : keys > 1 && (ki > 0 || G().allTargetIds(el).length) ? "Снять выбор" : T.swAuto}${!hasManual && auto ? " → " + esc(tag(auto)) : ""}</button>
+        <button type="button" class="ep-plan-chip ep-clickable ${!hasManual ? "on" : ""}" data-pe-target="${ki}:auto">${G().chainSw(el) || el.type === "zigbee" ? "Снять выбор" : keys > 1 && (ki > 0 || G().allTargetIds(el).length) ? "Снять выбор" : T.swAuto}${!hasManual && auto ? " → " + esc(tag(auto)) : ""}</button>
         <button type="button" class="ep-plan-chip ep-clickable" data-pe-picktarget="${ki}">${T.swPick}</button>${foreign}
         ${opts.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${manualIds.indexOf(e.id) >= 0 ? "on" : ""}" data-pe-target="${ki}:${esc(e.id)}">${esc(tag(e))}</button>`).join("")}
       </div>`);
@@ -1095,7 +1095,7 @@
     const pool = p.elements.filter(e => G().canLinkSwitch(p, el, e));
     const numbers = EP.Plan.Export?.numbered(p) || new Map();
     const step = G().lightLabels(p, numbers, el.id).get(el.id);
-    return `<div class="ep-plan-srow">${esc(numbers.get(el.id) || "")} ${esc(step || "")} ${T.swChain}
+    return `<div class="ep-plan-modehint">Число клавиш общее для цепочки. Свет назначается на последнем звене. В смете каждый канал между звеньями считается отдельно.</div><div class="ep-plan-srow">${esc(numbers.get(el.id) || "")} ${esc(step || "")} ${T.swChain}
       <button type="button" class="ep-plan-chip ep-clickable ${!el.chainNext ? "on" : ""}" data-pe-chain="">${T.swChainLast}</button>
       ${pool.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${el.chainNext === e.id ? "on" : ""}" data-pe-chain="${esc(e.id)}">${esc(SW_KIND_GLYPH[e.swKind || "normal"])} ${esc(numbers.get(e.id) || e.offset)}</button>`).join("")}
       ${!pool.length ? `<span class="ep-plan-modehint">${T.swChainNone}</span>` : ""}
@@ -1526,23 +1526,36 @@
     }
     if ((b = t.closest("[data-pe-swkind]"))) {
       const c = core(), el = current(); if (!el || el.type !== "switch") return;
+      const kind = b.getAttribute("data-pe-swkind");
+      if (kind !== "pass" && kind !== "cross" && G().switchGroup(c.project, el).length > 1) {
+        toast("Сначала разъедини звенья. У предыдущего выключателя выбери «Это последнее звено»."); return;
+      }
+      if (kind === "dimmer" && (el.targetIds || []).some((_, i) => i && G().targetIdsOf(el, i).length)) {
+        toast("Сначала перенеси цели на первую клавишу."); return;
+      }
       c.commit();
-      el.swKind = b.getAttribute("data-pe-swkind");
-      if (el.swKind !== "normal") el.keys = 1; // проходной/перекрёстный — одна цепь на клавиатуру
+      el.swKind = kind;
+      if (kind === "dimmer") el.keys = 1;
       c.persist("elem-swkind"); openEditor(el); rooms().renderScene(); return;
     }
     if ((b = t.closest("[data-pe-swkeys]"))) {
       const c = core(), el = current(); if (!el || el.type !== "switch") return;
       const count = Number(b.getAttribute("data-pe-swkeys")) || 1;
-      if ((el.targetIds || []).slice(count).some(ids => Array.isArray(ids) ? ids.length : ids)) {
+      const group = G().switchGroup(c.project, el);
+      if (group.some(sw => (sw.targetIds || []).slice(count).some(ids => Array.isArray(ids) ? ids.length : ids))) {
         toast("Сначала перенеси свет с убираемой клавиши или сними назначение."); return;
       }
-      c.commit(); el.keys = count; c.persist("elem-swkeys"); openEditor(el); rooms().renderScene(); return;
+      c.commit(); group.forEach(sw => { sw.keys = count; }); c.persist("elem-swkeys"); openEditor(el); rooms().renderScene(); return;
     }
     if ((b = t.closest("[data-pe-chain]"))) {
       const c = core(), el = current(); if (!el || el.type !== "switch") return;
       const id = b.getAttribute("data-pe-chain");
       if (id && !G().canLinkSwitch(c.project, el, c.project.elements.find(e => e.id === id))) return;
+      if (id && el.chainNext !== id) {
+        const next = c.project.elements.find(e => e.id === id);
+        if ((el.keys || 1) !== (next.keys || 1)) { toast("Выбери одинаковое число клавиш на обоих звеньях."); return; }
+        if (G().allTargetIds(el).length) { toast("Сначала сними назначения света и назначь их на последнем звене."); return; }
+      }
       c.commit(); el.chainNext = id || null; c.persist("elem-chain"); openEditor(el); rooms().renderScene(); return;
     }
     if ((b = t.closest("[data-pe-circ]"))) {

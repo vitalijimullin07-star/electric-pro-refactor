@@ -1934,6 +1934,30 @@
      не построены) → есть конфликт (трасса сквозь шахту) → есть разрыв (точки без трассы или
      без пути до щита) → актуально. Считается дёшево: подпись входов уже есть (routeInputSig),
      разрывы и конфликты — проход по трассам. */
+  // Связность до щита ещё не гарантирует, что свет идёт от последнего звена.
+  function controlIssues(p) {
+    const byId = new Map((p.elements || []).map(e => [e.id, e]));
+    const prev = new Map(), upstream = new Map(), bad = [];
+    for (const e of byId.values()) if (e.type === "switch" && e.chainNext) prev.set(e.chainNext, e);
+    for (const r of p.routes || []) if (!upstream.has(r.fromId)) upstream.set(r.fromId, r.toId);
+    for (const [id, sw] of prev) {
+      const last = byId.get(id);
+      if (!last) { bad.push(sw.id); continue; }
+      if (upstream.has(id) && upstream.get(id) !== sw.id) bad.push(id);
+      if (last.chainNext) continue;
+      for (const target of G().allTargetIds(last)) {
+        if (!byId.has(target)) { bad.push(last.id); continue; }
+        if (G().isLv(byId.get(target)) || !upstream.has(target)) continue;
+        const seen = new Set();
+        let cur = target;
+        while (upstream.has(cur) && !seen.has(cur) && byId.get(cur)?.type !== "switch") {
+          seen.add(cur); cur = upstream.get(cur);
+        }
+        if (cur !== id) bad.push(target);
+      }
+    }
+    return [...new Set(bad)];
+  }
   function routeStatus(p) {
     if (!p) return { code: "none", text: "" };
     const needs = (p.elements || []).some((e) => e.type !== "riser" || riserRole(p, e) !== "sink");
@@ -1941,6 +1965,8 @@
     if (!routes.length) return needs ? { code: "stale", text: T.stNone } : { code: "none", text: "" };
     if (autoBusy || solverBusy) return { code: "busy", text: T.stBusy };
     if (lastInSig != null && routeInputSig(p) !== lastInSig) return { code: "stale", text: T.stStale };
+    const mismatch = controlIssues(p).length;
+    if (mismatch) return { code: "stale", text: "Связи света расходятся с трассами (" + mismatch + "). Пересчитай и проверь назначения." };
     const conf = shaftConflicts(p).length;
     if (conf) return { code: "conflict", text: T.stConflict(conf), n: conf };
     const gap = unroutedForSheet(p).length + feedIssues(p).length;
@@ -4746,7 +4772,16 @@
     if (!rooms() || !rooms().isActive()) return;
     const t = e.target; let b;
     if (t.closest("[data-plan-routes]") || t.closest("[data-plan-rstat]")) return sheet();
-    if (t.closest("[data-prt-rebuild]")) { build(); return; }
+    if (t.closest("[data-prt-rebuild]")) {
+      const p = core().project, old = lengths(p).total;
+      build();
+      const now = lengths(p).total;
+      if (old && now && Math.abs(now - old) >= 1) {
+        const row = document.querySelector(".ep-plan-rstatline");
+        if (row) row.append(" · " + (old / 100).toFixed(2) + " → " + (now / 100).toFixed(2) + " м");
+      }
+      return;
+    }
     if (t.closest("[data-prt-build]")) return sheetBuildConfirm();
     if (t.closest("[data-prt-build-go]")) return buildIncrementalMaybeAsync();
     let qb;
@@ -4877,5 +4912,5 @@
   });
 
   EP.Plan = EP.Plan || {};
-  EP.Plan.Routes = { orthoFix, junctionIdle, routeAssigned, whyUnrouted, ownRoute, routable: isRoutable, feedIssues, shaftConflicts, costOf, routeStatus, routeInputSig, routeTurns, build, buildIncremental, clearRoutes, suggestGuides, suggestTree, lastSuggest: () => lastSuggest, GUIDE_KINDS, routeKind, lengths, sheet, sleeveGroups, sleeveHoles, unroutedList: () => unroutedForSheet(core().project).slice(), resetUnrouted: () => { lastUnrouted = []; lastUnroutedPid = null; }, unroutedComputed: () => lastUnroutedPid != null, jobs: { run: runJob, state: jobsState, cancel: cancelQueued }, editVersion: () => editVer, pointVert, panelVert, panelChaseVert, endVert, hopParts, srcElOf, cableStub, keys24Of, isFeeder, routeLayerOf, STAR_LV, BLOCK_LV, chainPrevMap, chainSegCross, surfaceOfEl, surfacesUsed, scoreRoutes, setLaneOrder, optimizeRouting, optimizeRoutingMax, optimizeAndApply, buildHeavy, precalcReady, buildPath, dropCollinear, colinearMid, routeLen, feedPath, roomNear, routeAt, resetRouteToAuto, recomputeThroughWalls, chainRouteIds, riserPairs, riserRole, sinkRisersOn, floorHeight, riserRun };
+  EP.Plan.Routes = { controlIssues, orthoFix, junctionIdle, routeAssigned, whyUnrouted, ownRoute, routable: isRoutable, feedIssues, shaftConflicts, costOf, routeStatus, routeInputSig, routeTurns, build, buildIncremental, clearRoutes, suggestGuides, suggestTree, lastSuggest: () => lastSuggest, GUIDE_KINDS, routeKind, lengths, sheet, sleeveGroups, sleeveHoles, unroutedList: () => unroutedForSheet(core().project).slice(), resetUnrouted: () => { lastUnrouted = []; lastUnroutedPid = null; }, unroutedComputed: () => lastUnroutedPid != null, jobs: { run: runJob, state: jobsState, cancel: cancelQueued }, editVersion: () => editVer, pointVert, panelVert, panelChaseVert, endVert, hopParts, srcElOf, cableStub, keys24Of, isFeeder, routeLayerOf, STAR_LV, BLOCK_LV, chainPrevMap, chainSegCross, surfaceOfEl, surfacesUsed, scoreRoutes, setLaneOrder, optimizeRouting, optimizeRoutingMax, optimizeAndApply, buildHeavy, precalcReady, buildPath, dropCollinear, colinearMid, routeLen, feedPath, roomNear, routeAt, resetRouteToAuto, recomputeThroughWalls, chainRouteIds, riserPairs, riserRole, sinkRisersOn, floorHeight, riserRun };
 })();
