@@ -2191,12 +2191,14 @@
   // при 3.6м у самого выключателя, т.е. физически неверную разводку и завышенный кабель.
   // Точки «Вывод 24В» тут НЕ участвуют — у них своя физика (клавиша коммутирует первичку
   // трансформатора в щите, см. build24Legs): их ведёт kindOf "24" к трансформаторному щиту.
-  function switchFeedMap(p) {
+  function switchFeedMap(p, previous = chainPrevMap(p)) {
     const fp = G().floorScoped(p);
     const byId = new Map((fp.elements || []).map((e) => [e.id, e]));
     const out = new Map();
     (fp.elements || []).forEach((sw) => {
       if (!isFeeder(p, sw)) return; // выключатель или датчик, коммутирующий свет (пакет 3)
+      // У промежуточного звена могут остаться старые цели. Свет ведёт только последнее.
+      if (sw.chainNext && previous.get(sw.chainNext)?.id === sw.id) return;
       const tids = G().allTargetIds(sw); // одна клавиша может нести НЕСКОЛЬКО целей
       // датчик без линии встаёт на линию своего первого светильника — он в её цепи
       if (sw.type !== "switch" && !sw.circuitId) {
@@ -2402,8 +2404,8 @@
       return hit.length ? hit : list;
     };
     const groups = new Map();
-    const feed = switchFeedMap(p);
     const chainPrev = chainPrevMap(p);
+    const feed = switchFeedMap(p, chainPrev);
     const viaSw = [];
     /* СХЕМА «ВСЁ СХОДИТСЯ В КОРОБКЕ» (аудит цепей, пакет 2). Если у линии выключателя есть
        распайка в комнате его светильников (или в комнате самого выключателя) — светильники
@@ -2919,7 +2921,7 @@
   function assignScope(p, ids) {
     const fp = G().floorScoped(p);
     const byId = new Map((fp.elements || []).map((e) => [e.id, e]));
-    const feed = switchFeedMap(p), prev = chainPrevMap(p);
+    const prev = chainPrevMap(p), feed = switchFeedMap(p, prev);
     const out = new Map();
     const put = (e) => { if (e && isRoutable(e)) out.set(e.id, e); };
     ids.forEach((id) => {

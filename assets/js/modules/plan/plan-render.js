@@ -1740,6 +1740,17 @@
          (на типовой квартире — три десятка лишних линий поверх трасс). Поэтому у точки,
          к которой уже пришла трасса, пунктир показывается только пока она сама или её цель
          открыты в редакторе — «покажи, чем управляет эта клавиша». */
+      const tags = printMode ? project.lightTags : selId && EP.Plan.Export?.numbered(project);
+      const links = printMode ? project.lightLabels : tags && G.lightLabels(project, tags, selId);
+      const arrow = (a, b, color) => {
+        const len = G.dist(a, b);
+        if (len < 12 * k) return;
+        const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+        const dx = (b.x - a.x) * k / len, dy = (b.y - a.y) * k / len;
+        const point = side => [x - 5 * dx - side * dy, y - 5 * dy + side * dx].join(",");
+        g.appendChild(el("polygon", { points: [point(-4), [x + 5 * dx, y + 5 * dy].join(","), point(4)].join(" "),
+          fill: color, "pointer-events": "none", class: "ep-plan-flow" }));
+      };
       const linkRouted = new Set();
       if (layerOn(project, "routes")) (project.routes || []).forEach((r) => { if (r.fromId) linkRouted.add(r.fromId); });
       (project.elements || []).forEach((elem) => {
@@ -1748,7 +1759,7 @@
         // (просьба пользователя), поэтому и пунктир к цели тот же
         const TYr = (EP.Plan.Elements && EP.Plan.Elements.TYPES) || {};
         if (elem.type !== "switch" && !(TYr[elem.type] && TYr[elem.type].targets)) return;
-        if (elem.type !== "zigbee" && linkRouted.has(elem.id) && selId !== elem.id
+        if (!links?.has(elem.id) && elem.type !== "zigbee" && linkRouted.has(elem.id) && selId !== elem.id
             && !(selId && (G.allTargetIds(elem).indexOf(selId) >= 0 || elem.chainNext === selId))) return;
         if (circHidden(elem.circuitId)) return; // связь скрытой линии не рисуем
         const a = G.elemDrawPoint(project, elem);
@@ -1759,7 +1770,11 @@
         if (elem.chainNext) {
           const nextEl = (project.elements || []).find((e) => e.id === elem.chainNext);
           const b = nextEl && G.elemDrawPoint(project, nextEl);
-          if (b) g.appendChild(swLine({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "ep-plan-swchain", stroke: col, "stroke-width": sw * 0.6 }));
+          if (b) {
+            g.appendChild(swLine({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "ep-plan-swchain", stroke: col,
+              "stroke-width": links?.has(elem.id) ? 1.6 * k : sw * 0.6, style: "stroke-dasharray:none;opacity:0.9" }));
+            arrow(a, b, col);
+          }
           return; // не последнее звено — к лампе не рисуем, это сделает последнее
         }
         const keys = elem.swKind && elem.swKind !== "normal" ? 1 : Math.max(1, elem.keys || 1);
@@ -1789,7 +1804,12 @@
               g.appendChild(swLine({ x1: a.x, y1: a.y, x2: tx24.x, y2: tx24.y, class: "ep-plan-swlink", stroke: col, "stroke-width": sw * 0.5 }));
               g.appendChild(swLine({ x1: tx24.x, y1: tx24.y, x2: b.x, y2: b.y, class: "ep-plan-swlink", stroke: col, "stroke-width": sw * 0.5 }));
             } else {
-              g.appendChild(swLine({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "ep-plan-swlink", stroke: col, "stroke-width": sw * 0.5 }));
+              const active = links?.has(elem.id);
+              const ink = active && keys > 1 ? ["#0369a1", "#b45309", "#7e22ce"][ki] || col : col;
+              g.appendChild(swLine({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "ep-plan-swlink",
+                stroke: ink, "stroke-width": active ? 1.2 * k : sw * 0.5,
+                style: active ? "opacity:.85;stroke-dasharray:" + ["7 4", "2 4", "8 3 2 3"][ki] : "" }));
+              if (active) arrow(a, b, ink);
             }
           });
           if (drewAny) continue;
@@ -1809,6 +1829,16 @@
             g.appendChild(el("line", { x1: a.x, y1: a.y, x2: mid.x, y2: mid.y, class: "ep-plan-swlink", stroke: col, "stroke-width": sw * 0.5 }));
           }
         }
+      });
+      if (!printMode && links?.size) (project.elements || []).forEach(e => {
+        const caption = links.get(e.id);
+        if (!caption || circHidden(e.circuitId)) return;
+        const pt = G.elemDrawPoint(project, e);
+        if (!pt) return;
+        g.appendChild(el("text", { x: pt.x, y: pt.y - 24 * k, "text-anchor": "middle",
+          "font-size": 11 * k, "font-weight": "bold", fill: "#132e52", stroke: "#fff",
+          "stroke-width": 3 * k, "paint-order": "stroke", "pointer-events": "none", class: "ep-plan-keytag" },
+          (tags.get(e.id) || "") + " " + caption));
       });
     }
     const pbox = project.settings && project.settings.panelBox;

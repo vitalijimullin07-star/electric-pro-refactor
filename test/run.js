@@ -6934,6 +6934,47 @@ test("фото: deleteProject чистит кэш фото своего прое
     }
     const routeOf = (p, id) => (p.routes || []).find((r) => r.fromId === id);
 
+    test("проходные: старое назначение на вводе не перехватывает свет, кольцо запрещено", () => {
+      const {p, head, last, lamp, sws} = chainProject(["pass","cross","pass"]);
+      head.targetIds = [lamp.id];
+      p.elements.reverse();
+      EP.Plan.Routes.build({silent:true});
+      eq(routeOf(p, lamp.id).toId, last.id);
+      ok(!G.canLinkSwitch(p, last, head));
+      ok(!G.canLinkSwitch(p, last, sws[1]));
+      const labels = G.lightLabels(p, EP.Plan.Export.numbered(p), sws[1].id);
+      ok(labels.get(head.id).includes("1/3 Ввод"));
+      ok(labels.get(last.id).includes("3/3 → свет"));
+      EP.Plan.Core.closeProject();
+    });
+
+    test("свет 4+3: перенос с первой клавиши, подписи и отдельные шлейфы", () => {
+      const {p, head, lamp} = chainProject(["normal"]);
+      head.keys = 2;
+      const lights = [lamp];
+      for (let i = 1; i < 7; i++) {
+        const e = M.newElement("light", null, 0, 270, "light");
+        e.circuitId = head.circuitId;
+        e.params = {x: 100 + (i % 3) * 150, y: 80 + Math.floor(i / 3) * 120};
+        lights.push(e); p.elements.push(e);
+      }
+      const ids = lights.map(e => e.id);
+      G.setKeyTargets(head, 0, ids);
+      eq(G.switchTarget(p, head, 1), null);
+      G.setKeyTargets(head, 1, ids.slice(4));
+      eq(G.targetIdsOf(head, 0).length, 4);
+      eq(G.targetIdsOf(head, 1).length, 3);
+      const labels = G.lightLabels(p, EP.Plan.Export.numbered(p), head.id);
+      eq(labels.get(head.id), "К1×4 К2×3");
+      EP.Plan.Routes.build({silent:true});
+      ids.forEach((id, i) => {
+        eq(labels.get(id), i < 4 ? "В1·К1" : "В1·К2");
+        const r = routeOf(p, id);
+        ok(r && (r.toId === head.id || (i < 4 ? ids.slice(0,4) : ids.slice(4)).includes(r.toId)));
+      });
+      EP.Plan.Core.closeProject();
+    });
+
     test("цепочка: к щиту идёт ТОЛЬКО голова, звенья питаются друг от друга", () => {
       const { p, sws, lamp } = chainProject(["pass", "cross", "pass"]);
       const r0 = routeOf(p, sws[0].id), r1 = routeOf(p, sws[1].id), r2 = routeOf(p, sws[2].id);
