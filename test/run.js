@@ -12777,6 +12777,16 @@ test("фото: deleteProject чистит кэш фото своего прое
     }
   });
 
+  test("печать: ближайшие грани справа и снизу, угол вдоль стены", () => {
+    const p = M.newProject("x"), room = M.newRoom(G.rectPoints(0,0,400,300), "R");
+    p.rooms.push(room);
+    const corner = G.roomBand(p, room).inner[2];
+    const dims = G.mountDimensions(p, {params:{x:corner.x-40,y:corner.y-60}});
+    eq(dims.map(G.dimensionLabel).join(" "), "→40 ↓60");
+    const wall = G.mountDimensions(p, {wallId:room.id+":0",offset:corner.x-35});
+    eq(G.dimensionLabel(wall[0]), "→35");
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);

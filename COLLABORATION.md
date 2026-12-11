@@ -89,6 +89,9 @@
 
 ## Задачи
 
+### Привязка к ближайшей стене
+- Codex, main `eca085aba3dbbe41f55db6344d5ced3baa5f38ec`, ветка `codex/plan-wall-offsets`. Прямые размеры по внутренним граням. plan-geometry.js, plan-export.js, тесты, гайд, журнал. Отдельно далее управление светом.
+
 ### Профили и оформление альбома, 11.12.2026
 - Проверенный код `c770f98`, [PR #328](https://github.com/vitalijimullin07-star/electric-pro-refactor/pull/328).
 - Codex, main `3e7daa05906d22e10deb8177767d38ca9680005d`, ветка `codex/plan-print-album`. Владелец одобрил весь пакет печати, включая сохранение ручных позиций в проекте.

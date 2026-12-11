@@ -216,6 +216,41 @@
     return { inner, outer: offsetRing(project, room, -1, 0) };
   };
 
+  // Ось прибора вдоль стены или две координаты свободной точки от внутреннего контура.
+  G.mountDimensions = (p, e) => {
+    const q = G.elemPoint(p, e);
+    if (!q) return [];
+    const room = e.wallId ? p.rooms.find(r => r.id === q.wall?.roomId) : G.roomAt(p, q);
+    const ring = room && G.roomBand(p, room)?.inner;
+    if (!ring) return [];
+    if (e.wallId) {
+      const w = q.wall, a = ring[w.i], b = ring[(w.i + 1) % ring.length];
+      if (!w.len || !a || !b) return [];
+      const axis = G.closestOnSeg(q, a, b);
+      const end = G.dist(axis, a) <= G.dist(axis, b) ? a : b;
+      return [{ a: end, b: axis, cm: G.dist(axis, end) }];
+    }
+    if (!G.pointInPolygon(q, ring)) return [];
+    return ["x", "y"].flatMap(axis => {
+      const other = axis === "x" ? "y" : "x";
+      let best;
+      ring.forEach((a, i) => {
+        const b = ring[(i + 1) % ring.length];
+        if ((a[other] > q[other]) === (b[other] > q[other])) return;
+        const t = (q[other] - a[other]) / (b[other] - a[other]);
+        const end = { x: q.x, y: q.y };
+        end[axis] = a[axis] + t * (b[axis] - a[axis]);
+        const cm = G.dist(q, end);
+        if (!best || cm < best.cm) best = { a: end, b: q, cm };
+      });
+      return best ? [best] : [];
+    });
+  };
+  G.dimensionLabel = ({ a, b, cm }) => {
+    const i = Math.round(Math.atan2(a.y - b.y, a.x - b.x) * 4 / Math.PI);
+    return "→↘↓↙←↖↑↗"[(8 + i) % 8] + Math.round(cm);
+  };
+
   // ---- станции размерной цепочки ВДОЛЬ стены (плана) ----
   // ЕДИНЫЙ источник для рендера цепочки (plan-render.js) И для двойного тапа по цифре
   // размера (plan-rooms.js) — чтобы визуальные цифры и хит-тест не разъезжались.

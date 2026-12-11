@@ -235,7 +235,7 @@
   // друга в одних координатах).
   // Выноски только в печатной копии SVG. Измеряем реальные рамки текста/символов,
   // затем размещаем QF и h вместе. Чужие подписи (комнаты, размеры, мебель) — препятствия.
-  function printCallouts(cv, p) {
+  function printCallouts(cv, p, dimensions) {
     const svg = cv.svg;
     if (!svg.getScreenCTM || !svg.getScreenCTM()) return;
     const ns = "http://www.w3.org/2000/svg";
@@ -266,6 +266,8 @@
       const pt = e && G().elemDrawPoint(p, e); if (!pt) return;
       const labels = Array.from(group.querySelectorAll(".ep-plan-qf,.ep-plan-hlabel"));
       const number = p.printNumbers?.get(e.id);
+      const dims = dimensions.get(e.id);
+      if (dims?.length) labels.push(make("text", {}, dims.map(G().dimensionLabel).join(" ") + " см"));
       if (number) labels.unshift(make("text", {}, number));
       if (!labels.length) return;
       const cc = (p.circuits || []).find(c => c.id === e.circuitId), color = cc ? cc.color : "#111";
@@ -370,8 +372,16 @@
     if (bb) cv.fit(bb, 0.07);
     // print: печатные пороги детализации и имя линии у каждой точки (см. CFG.lodDimKPrint)
     EP.Plan.Render.draw(cv, p, Object.assign({ print: true }, { symbolScale: pdfScale }, uiExtra || {}));
-    if (flags.dims !== false && uiExtra && uiExtra.freeDims) freeDimsOverlay(cv, p);
-    printCallouts(cv, p);
+    const dimensions = new Map();
+    if (flags.dims !== false && !uiExtra?.traceSheet) {
+      const byId = new Map(p.elements.map(e => [e.id, e]));
+      cv.svg.querySelectorAll(".ep-plan-el[data-e]").forEach(node => {
+        const e = byId.get(node.getAttribute("data-e"));
+        if (e) dimensions.set(e.id, G().mountDimensions(p, e));
+      });
+      if (p.roomSheet || uiExtra?.freeDims) freeDimsOverlay(cv, p, dimensions);
+    }
+    printCallouts(cv, p, dimensions);
     ["grid", "underlay"].forEach((n) => { const gl = cv.layers[n]; while (gl.firstChild) gl.removeChild(gl.firstChild); });
     // ИСТИННЫЙ МАСШТАБ ЧЕРТЕЖА (признак проф. документа, а не картинки «во всю ширину»):
     // viewBox после fit() — в САНТИМЕТРАХ проекта, поэтому физический размер на бумаге =
@@ -477,40 +487,31 @@
   // как pdfScale/pdfFormat (не часть модели проекта).
   let pdfFit = true;
 
-  // Привязка СВОБОДНЫХ точек (свет/трек/ТП/вывод/распайка — те, что не на стене) на листах
-  // «Размеры и высоты»: у настенных точек размеры даёт обычная размерная цепочка вдоль стены
-  // (слой «Размеры», тот же счёт, что и в живом плане), а у свободных цепочки нет в принципе —
-  // без привязки лист со светом был бы «точки без размеров». Рисуем ДВЕ выноски от габарита
-  // комнаты (левая стена → X, верхняя стена → Y), как на монтажном чертеже. Только в PDF
-  // (офскрин-оверлей поверх уже готовой сцены) — живой план не трогаем.
-  function freeDimsOverlay(cv, p) {
-    const g = cv.layers.overlay;
-    const k = cv.cmPerPx();
-    const NS = "http://www.w3.org/2000/svg";
-    const mk = (tag, attrs, txt) => {
-      const n = document.createElementNS(NS, tag);
-      Object.keys(attrs).forEach((a) => n.setAttribute(a, attrs[a]));
-      if (txt != null) n.textContent = txt;
+  // Числа участвуют в общей раскладке выносок. Здесь только линии и засечки.
+  function freeDimsOverlay(cv, p, dimensions) {
+    const k = cv.cmPerPx(), g = cv.layers.overlay;
+    const line = (a, b, solid) => {
+      const n = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      const attrs = { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "ep-plan-freedim",
+        "stroke-width": 0.75 * k, style: solid ? "stroke-dasharray:none" : "stroke-dasharray:4 3" };
+      Object.keys(attrs).forEach(key => n.setAttribute(key, attrs[key]));
       g.appendChild(n);
     };
-    (p.elements || []).forEach((el) => {
-      if (el.wallId) return;
-      const q = el.params || {};
-      if (q.x == null || q.y == null) return;
-      const room = G().roomAt(p, q);
-      if (!room || (room.points || []).length < 3) return;
-      const xs = room.points.map((pt) => pt.x), ys = room.points.map((pt) => pt.y);
-      const x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys);
-      const dx = Math.round(q.x - x0), dy = Math.round(q.y - y0);
-      const st = { class: "ep-plan-freedim", "stroke-width": Math.max(0.6, 0.9 * k) };
-      if (dx > 5) {
-        mk("line", Object.assign({ x1: x0, y1: q.y, x2: q.x, y2: q.y }, st));
-        mk("text", { x: (x0 + q.x) / 2, y: q.y - 3 * k, "font-size": 8 * k, "text-anchor": "middle", class: "ep-plan-freedimt" }, dx);
-      }
-      if (dy > 5) {
-        mk("line", Object.assign({ x1: q.x, y1: y0, x2: q.x, y2: q.y }, st));
-        mk("text", { x: q.x + 3 * k, y: (y0 + q.y) / 2, "font-size": 8 * k, class: "ep-plan-freedimt" }, dy);
-      }
+    p.elements.forEach(e => {
+      const dims = dimensions.get(e.id);
+      if (!dims?.length) return;
+      const room = e.wallId && p.rooms.find(r => r.id === G().elemPoint(p, e).wall.roomId);
+      dims.forEach(({ a, b, cm }) => {
+        if (cm < 1) return;
+        const dx = (b.x - a.x) / cm, dy = (b.y - a.y) / cm;
+        const shift = (pt, t) => ({ x: pt.x - dy * t, y: pt.y + dx * t });
+        const off = room ? (G().pointInPolygon(shift(b, 1), room.points) ? 1 : -1) * 23 * k : 0;
+        line(shift(a, off), shift(b, off), true);
+        [a, b].forEach(pt => {
+          if (off) line(pt, shift(pt, off));
+          line(shift(pt, off - 3 * k), shift(pt, off + 3 * k), true);
+        });
+      });
     });
   }
 
