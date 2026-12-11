@@ -227,6 +227,10 @@
       const w = q.wall, a = ring[w.i], b = ring[(w.i + 1) % ring.length];
       if (!w.len || !a || !b) return [];
       const axis = G.closestOnSeg(q, a, b);
+      if (axis.t === 0 || axis.t === 1) {
+        const along = ((q.x - axis.x) * (b.x - a.x) + (q.y - axis.y) * (b.y - a.y)) / (G.dist(a,b) || 1);
+        if (Math.abs(along) > 0.01) return [];
+      }
       const end = G.dist(axis, a) <= G.dist(axis, b) ? a : b;
       return [{ a: end, b: axis, cm: G.dist(axis, end) }];
     }
@@ -1477,6 +1481,41 @@
     }
   }
   // roomIds — только эти комнаты (правка), без него — весь проект (все этажи, «Проверки»)
+  // Между уровнями вершин и пересечений порядок рёбер постоянен.
+  // Общая граница без площади допустима, совпадающие комнаты — нет.
+  G.roomsOverlap = (a, b) => {
+    const A = G.walls(a), B = G.walls(b);
+    if (!A.length || !B.length) return false;
+    for (const axis of ["x", "y"]) {
+      const xs = A.map(w => w.a[axis]), ys = B.map(w => w.a[axis]);
+      if (Math.max(...xs) <= Math.min(...ys) || Math.max(...ys) <= Math.min(...xs)) return false;
+    }
+    const levels = A.concat(B).map(w => w.a.y);
+    for (const u of A) for (const v of B) {
+      const hit = G.segIntersect(u.a, u.b, v.a, v.b);
+      if (hit) levels.push(hit.y);
+    }
+    levels.sort((x,y) => x-y);
+    const cuts = (walls, y) => walls.filter(w => (w.a.y > y) !== (w.b.y > y))
+      .map(w => w.a.x + (w.b.x - w.a.x) * (y - w.a.y) / (w.b.y - w.a.y)).sort((x,z) => x-z);
+    for (let k = 1; k < levels.length; k++) {
+      if (levels[k] - levels[k-1] < 0.01) continue;
+      const y = (levels[k] + levels[k-1]) / 2, x = cuts(A,y), z = cuts(B,y);
+      for (let i=1; i<x.length; i+=2) for (let j=1; j<z.length; j+=2)
+        if (Math.min(x[i],z[j]) - Math.max(x[i-1],z[j-1]) > 0.01) return true;
+    }
+    return false;
+  };
+  G.freeOwners = p => {
+    const owners = new Map();
+    for (const e of p.elements || []) {
+      if (e.wallId || e.params?.x == null || e.params.y == null) continue;
+      const room = (p.rooms || []).find(r => ((p.floors || []).length === 1 || G.sameFloor(p,r,e)) && G.pointInPolygon(e.params,r.points || []));
+      owners.set(e.id, room?.id);
+    }
+    return owners;
+  };
+  const ownersAtCheck = new WeakMap();
   G.geomProblems = (project, roomIds) => {
     const ids = roomIds ? new Set(roomIds) : null;
     const out = [], seen = new Set();
@@ -1492,17 +1531,61 @@
       if (G.area(pts) < 1000) push("area:" + r.id, `Комната ${label} выродилась — меньше 0,1 м²`, ref);
       ws.forEach((w) => wallProblems(project, w, "(" + label + ")", push));
     });
+    const rooms = project.rooms || [];
+    rooms.forEach((a,i) => {
+      for (const b of rooms.slice(i+1)) {
+        if (ids && !ids.has(a.id) && !ids.has(b.id)) continue;
+        if (G.sameFloor(project,a,b) && G.roomsOverlap(a,b)) push("overlap:"+a.id+":"+b.id,
+          "Комнаты «" + a.name + "» и «" + b.name + "» пересекаются", {kind:"room", id:a.id});
+      }
+    });
+    const owners = G.freeOwners(project);
+    ownersAtCheck.set(out, owners);
+    if (!ids && rooms.length) for (const [id,owner] of owners) {
+      if (!owner) push("outside:"+id, "Свободная точка вне помещений. Проверь монтажные листы.", {kind:"el",id});
+    }
     if (!ids) (project.beams || []).forEach((bm) => { const bw = G.beamWall(bm); if (bw) wallProblems(project, bw, "(перегородка)", push); });
     return out;
   };
   // проблемы, которых не было в списке before — то, что внесла эта правка
   G.newProblems = (before, after) => {
     const had = new Set((before || []).map((x) => x.key));
-    return (after || []).filter((x) => !had.has(x.key));
+    const added = (after || []).filter((x) => !had.has(x.key));
+    const old = ownersAtCheck.get(before), now = ownersAtCheck.get(after);
+    if (old && now) {
+      const lost = [...old].filter(([id, room]) => room && now.has(id) && now.get(id) !== room);
+      if (lost.length) added.push({key:"lost", msg:"За стеной останутся точки (" + lost.length + "). Сначала перемести их внутрь комнаты", ref:{kind:"el",id:lost[0][0]}});
+    }
+    return added;
   };
   // свободное место для проёма шириной width с центром около c на стене (свободное — не
   // занятое другими проёмами этой физической стены): offset или null, если места нет нигде.
   // Берётся промежуток, ближайший к желаемому центру. excludeId — сам этот проём.
+  // Сдвиг набора без частичного применения. Для стены dx — вдоль её оси.
+  G.shiftPoints = (p, points, dx, dy) => {
+    if (!points.length || !Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+    const first = points[0], w = first.wallId && G.wallById(p,first.wallId);
+    const next = [];
+    for (const e of points) {
+      if (!G.sameFloor(p,e,first) || (e.wallId || null) !== (first.wallId || null)) return null;
+      if (w) {
+        const offset = e.offset + dx;
+        if (offset < 0 || offset > w.len || G.wallOpeningSpans(p,w).some(o =>
+          offset > o.offset && offset < o.offset + o.width && (o.sill || 0) <= e.height)) return null;
+        const moved = { ...e, offset };
+        if (w.roomId && !G.mountDimensions(p,moved).length) return null;
+        next.push(moved);
+      } else {
+        const pt = G.elemPoint(p,e);
+        if (!pt || e.wallId) return null;
+        const params = { ...e.params, x:pt.x+dx, y:pt.y+dy };
+        const room = G.roomAt(p,pt), target = G.roomAt(p,params);
+        if (!target || (room && target.id !== room.id)) return null;
+        next.push({ ...e, params });
+      }
+    }
+    return next;
+  };
   G.fitOpening = (project, wall, width, c, excludeId) => {
     if (!wall || !(width > 0) || width > wall.len + 0.5) return null;
     const occ = physWallOpenings(project, wall, wallFloor(project, wall))

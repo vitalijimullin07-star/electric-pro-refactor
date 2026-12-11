@@ -89,6 +89,9 @@
 
 ## Задачи
 
+### Контроль геометрии и перенос точек
+- Codex, main d55598115b34c3dc756ce5c95b511fa8b859c0b5, ветка codex/plan-edit-guards. plan-geometry.js, plan-rooms.js, plan-rules.js, plan-elements.js, test/run.js, pages/guide.html, журнал.
+
 ### Сверка путей питания и клавиш
 - Codex, main ffe9013b6d476afe8f203db84cdd7954fb61a67d, ветка codex/plan-feed-check. plan-calc.js, plan-routes.js, plan-rules.js, plan-elements.js, plan-geometry.js, plan-render.js, plan-export.js, test/run.js, pages/guide.html, журнал.
 - 11.12.2026 — Codex, #331, `d2d1fc6`, 773 теста, Chromium на демо 177 м² и цепочке из трёх звеньев.

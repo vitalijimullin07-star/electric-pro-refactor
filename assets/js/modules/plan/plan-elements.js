@@ -537,6 +537,51 @@
     rooms().closeOverlaySheet();
     return true;
   }
+  function groupEditor(el) {
+    const c = core(), p = c.project, rm = rooms(), marks = EP.Plan.Export.numbered(p);
+    const room = !el.wallId && G().roomAt(p, el.params);
+    const pool = p.elements.filter(e => G().sameFloor(p,e,el) && e.type !== "relay" &&
+      (el.wallId ? e.wallId === el.wallId : !e.wallId && e.params?.x != null && G().roomAt(p,e.params)?.id === room?.id));
+    const label = e => marks.get(e.id) || ((TYPES[e.type]?.name || e.type) + " №" + (p.elements.indexOf(e)+1));
+    const hint = e => G().mountDimensions(p,e).map(G().dimensionLabel).join(" ") || "без привязки";
+    rm.openSheet(`<div data-move-points><b>Переместить точки</b>
+      <p>Выбери точки ${el.wallId ? "на стене" : "в комнате"}. Потяни любую выбранную на плане или введи сдвиг в см.</p>
+      <div class="ep-plan-srow" style="flex-wrap:wrap">${pool.map((e,i)=>`<label class="ep-plan-chip"><input type="checkbox" value="${i}" ${e===el?"checked":""}> ${esc(label(e))} ${esc(hint(e))}</label>`).join("")}</div>
+      <div class="ep-plan-srow"><label>${el.wallId?"Вдоль стены":"По X"} <input type="number" value="0" data-move-x style="width:72px"></label>
+      ${el.wallId?"":'<label>По Y <input type="number" value="0" data-move-y style="width:72px"></label>'}
+      <button type="button" class="ep-plan-tbtn" data-move-go>Сдвинуть</button>
+      <button type="button" class="ep-plan-mini" data-move-back>Назад</button></div></div>`, {keepView:true});
+    const box = document.querySelector("[data-move-points]");
+    const selected = () => [...box.querySelectorAll("input:checked")].map(n=>pool[Number(n.value)]);
+    const valid = () => box.isConnected && c.project === p && !c.locked() && p.elements.includes(el);
+    const done = () => { c.persist("elem-move"); rm.canvasSetDrag(null); openEditor(el,{keepView:true}); rm.renderScene(); };
+    box.querySelector("[data-move-back]").onclick = () => { rm.canvasSetDrag(null); openEditor(current() || el,{keepView:true}); };
+    box.querySelector("[data-move-go]").onclick = () => {
+      if (!valid()) return;
+      const items = selected(), next = G().shiftPoints(p,items,Number(box.querySelector("[data-move-x]").value),Number(box.querySelector("[data-move-y]")?.value || 0));
+      if (!next) { rm.flash("Проверь выбор, границы комнаты и проёмы."); return; }
+      c.commit(); items.forEach((e,i)=>Object.assign(e,next[i])); done();
+    };
+    let items, snap, dx, dy, active;
+    rm.canvasSetDrag((x,y,phase,start) => {
+      if (!valid()) return false;
+      if (phase === "start") {
+        active = hitAt(start, CFG.hitPx * rm.canvasCmPerPx())?.el;
+        items = selected();
+        if (!items.includes(active)) return false;
+        snap = items.map(e=>({...e})); dx=dy=0; c.commit(); return;
+      }
+      if (phase === "end") { done(); return; }
+      dx+=x; dy+=y;
+      const w = el.wallId && G().wallById(p,el.wallId);
+      const along = w ? (dx*(w.b.x-w.a.x)+dy*(w.b.y-w.a.y))/w.len : dx;
+      const next = G().shiftPoints(p,snap,Math.round(along),Math.round(dy));
+      if (!next) { rm.flash("Достигнута граница или проём"); return; }
+      items.forEach((e,i)=>Object.assign(e,next[i]));
+      rm.renderSceneSoon(); rm.flash(label(active)+" · "+hint(active)+" см");
+    });
+  }
+
   function openEditor(el, opts) {
     // стики-режим живёт РОВНО пока накладной лист реально открыт: closeSheet() (общая точка
     // закрытия ЛЮБОЙ шторки — Android-«назад», смена режима) уносит его узел, но про наш
@@ -570,6 +615,7 @@
         ${el.wallId ? `<label>${T.offset}<input id="ep-pe-off" type="number" inputmode="numeric" min="0" max="${wallLen}" value="${Math.round(el.offset)}" ${el.type === "relay" && (el.params || {}).position !== "manual" ? "disabled" : ""} data-draft></label>` : ""}
         <label>${T.height}<input id="ep-pe-h" type="number" inputmode="numeric" min="0" value="${Math.round(el.height)}" ${el.type === "relay" && (el.params || {}).position !== "manual" ? "disabled" : ""} data-draft></label>
       </div>
+      ${!editorOverlay && el.type !== "relay" && G().elemPoint(p,el) ? `<div class="ep-plan-srow"><button class="ep-plan-mini ep-clickable" type="button" data-pe-group-move>Переместить / группа</button> ${esc(G().mountDimensions(p,el).map(G().dimensionLabel).join(" "))} см</div>` : ""}
       ${isBeamEl ? `<div class="ep-plan-srow">${T.beamSide}
         <button type="button" class="ep-plan-chip ep-clickable" data-pe-beamside="1">${T.beamSideFlip}</button>
       </div>` : ""}
@@ -1352,6 +1398,9 @@
   document.addEventListener("click", (e) => {
     if (!rooms() || !rooms().isActive()) return;
     const t = e.target; let b;
+    if (t.closest("[data-pe-group-move]")) {
+      const el = current(); if (el && !core().locked()) groupEditor(el); return;
+    }
     // выбрал тип — палитра сворачивается вниз (просьба пользователя: «при выборе
     // хотел чтобы окно скрывалось… сворачивалось в нижнюю часть экрана»), холст
     // свободен для расстановки; вернуть — кнопка ︿ в правом нижнем углу
