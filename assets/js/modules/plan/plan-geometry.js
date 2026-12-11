@@ -1631,6 +1631,28 @@
     if (!corners.every(p => G.pointInPolygon(p, points))) return false;
     return !points.some(p => p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h);
   };
+  // Для уже расставленных подписей сравниваем прямой указатель и два изгиба.
+  // Не меняем полку и не добавляем обходы сквозь другие подписи.
+  G.printLeaderPath = (a, b, segments, boxes) => {
+    const turn = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const crosses = (p, q, r, s) => turn(p, q, r) * turn(p, q, s) < 0 && turn(r, s, p) * turn(r, s, q) < 0;
+    const count = (p, q) => {
+      let n = 0;
+      for (const [r, s] of segments) if (crosses(p, q, r, s)) n++;
+      return n;
+    };
+    let best = count(a, b), path = [a, b];
+    if (!best) return path;
+    for (const m of [{ x: a.x, y: b.y }, { x: b.x, y: a.y }]) {
+      const score = count(a, m) + count(m, b);
+      if (score >= best) continue;
+      const blocked = boxes.some(r =>
+        (m.x > r.x && m.x < r.x + r.w && Math.min(a.y, b.y) < r.y + r.h && Math.max(a.y, b.y) > r.y) ||
+        (m.y > r.y && m.y < r.y + r.h && Math.min(a.x, b.x) < r.x + r.w && Math.max(a.x, b.x) > r.x));
+      if (!blocked) { best = score; path = [a, m, b]; }
+    }
+    return path;
+  };
   G.placePrintCallouts = (items, obstacles, bounds, gap) => {
     const used = obstacles.map(b => Object.assign({}, b)), out = [];
     const pad = Math.max(0.1, gap || 1);
