@@ -74,6 +74,17 @@
           onclone: (clone) => clone.querySelectorAll("svg").forEach((el) => { el.style.visibility = "hidden"; }) });
         check(o.signal);
         if (i) doc.addPage([size.w, size.h], "landscape");
+        if (o.mono) {
+          const ctx = canvas.getContext("2d");
+          for (let y = 0; y < canvas.height; y += 256) {
+            const strip = ctx.getImageData(0, y, canvas.width, Math.min(256, canvas.height - y));
+            const a = strip.data;
+            for (let j = 0; j < a.length; j += 4) {
+              a[j] = a[j + 1] = a[j + 2] = Math.round(a[j] * 0.213 + a[j + 1] * 0.715 + a[j + 2] * 0.072);
+            }
+            ctx.putImageData(strip, 0, y);
+          }
+        }
         doc.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, size.w, size.h, undefined, "FAST");
         canvas.width = canvas.height = 1;
         for (const svg of vectors) {
@@ -84,7 +95,14 @@
           const props = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "opacity", "display", "visibility", "font-size", "font-weight", "font-style", "text-anchor", "dominant-baseline"];
           [svg].concat(Array.from(svg.querySelectorAll("*"))).forEach((node) => {
             const css = frame.contentWindow.getComputedStyle(node);
-            props.forEach((key) => { const value = css.getPropertyValue(key); if (value) node.style.setProperty(key, value); });
+            props.forEach((key) => { let value = css.getPropertyValue(key);
+              if (o.mono && (key === "fill" || key === "stroke")) {
+                value = value.replace(/rgba?\((\d+), (\d+), (\d+)(, [\d.]+)?\)/g, (_, r, g, b, alpha) => {
+                  const grey = Math.round(r * 0.213 + g * 0.715 + b * 0.072);
+                  return (alpha ? "rgba(" : "rgb(") + [grey, grey, grey].join(",") + (alpha || "") + ")";
+                });
+              }
+              if (value) node.style.setProperty(key, value); });
           });
           svg.querySelectorAll("text,tspan").forEach((t) => { t.style.fontFamily = "DejaVuSans"; t.style.fontWeight = "normal"; t.style.fontStyle = "normal"; t.style.setProperty("stroke", "none", "important"); });
           await doc.svg(svg, { x: (rect.left - box.left) * size.w / box.width, y: (rect.top - box.top) * size.h / box.height,

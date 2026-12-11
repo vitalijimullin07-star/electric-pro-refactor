@@ -12745,6 +12745,38 @@ test("фото: deleteProject чистит кэш фото своего прое
     ok(box.x + box.w <= -2 && box.x > -40);
   });
 
+  test("печать: короткая выноска обходит пересечение без изменения концов", () => {
+    const a = {x: 0, y: 0}, b = {x: 10, y: 10}, segments = [[{x: 4, y: 6}, {x: 6, y: 4}]];
+    const path = G.printLeaderPath(a, b, segments, []);
+    eq(path.length, 3); eq(path[0], a); eq(path[2], b);
+    eq(G.printLeaderPath(a, b, [], []).length, 2);
+    eq(G.printLeaderPath(a, b, segments, [{x: -1, y: 3, w: 12, h: 4}]).length, 2);
+  });
+  test("печать: единая нумерация учитывает посты блока", () => {
+    const m = EP.Plan.Export.numbered({elements: [{id:"a",type:"socket"}, {id:"b",type:"block",params:{items:["socket","switch","socket"]}}, {id:"c",type:"light"}]});
+    eq(m.get("b"), "Р2 · В1 · Р3"); eq(m.get("c"), "С1");
+  });
+  test("печать: комнаты с разными точками и проёмами изолированы", () => {
+    const {EP: ep} = loadPlan(), model = ep.Plan.Core.model, g = ep.Plan.Geometry;
+    const p = model.newProject("Тест"), a = model.newRoom(g.rectPoints(0,0,300,300),"А"), b = model.newRoom(g.rectPoints(300,0,300,300),"Б");
+    p.rooms.push(a,b);
+    p.elements.push({type:"socket",wallId:a.id+":0"}, {type:"light",params:{x:400,y:100}});
+    p.openings.push({wallId:b.id+":0"});
+    const before = JSON.stringify(p), copy = ep.Plan.Export.roomCopy(p,b);
+    eq(copy.rooms.length,1); eq(copy.elements.length,1); eq(copy.elements[0].type,"light"); eq(copy.openings.length,1);
+    eq(JSON.stringify(p),before);
+  });
+  test("печать: полный профиль и монтажник добавляют лист на каждую комнату", () => {
+    const {EP: ep} = loadPlan(), ex = ep.Plan.Export, p = ep.Plan.Core.createProject("Профили");
+    p.rooms.push(ep.Plan.Core.model.newRoom(ep.Plan.Geometry.rectPoints(0,0,300,300), "Комната"));
+    for (const id of ["client","installer","routes","finish","full"]) {
+      ex.chooseProfile(id);
+      const out = ex.albumOutline(p), html = ex.sheetHtml(p);
+      eq(out.n.rooms, ["client","routes"].includes(id) ? 0 : 1);
+      eq((html.match(/<div class="sheet">/g)||[]).length, out.total);
+    }
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);
