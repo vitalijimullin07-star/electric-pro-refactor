@@ -52,6 +52,9 @@
   // Расходники (крепёж/гофра/лента/стяжки/буры/коронки/мешки) выносим ОТДЕЛЬНО от
   // прочих материалов — просьба пользователя «информативно по расходке».
   const CONSUM_RE = /гофра|лента монтажная|стяжк|площадк|клипс|гвозд|дюбел|бур |бур$|пик|коронк|диск |диск$|мешк|карандаш|термоусад|выстрел|скоб|баллон/i;
+  function chainRuns(r, src) {
+    return r.leg === "chain" ? Math.min(3, Math.max(1, Number(src?.keys) || 1)) : 1;
+  }
   function sectionOf(it) {
     const n = String(it.name || "");
     if (it.type === "material" && /^кабель/i.test(n)) return "cable";
@@ -85,7 +88,7 @@
       // метраж кабеля хопа — ТА ЖЕ раскладка, что у сметы и «Кабель по трассам» (спуск и
       // выпуск у обоих концов, по поверхности ЭТОГО хопа), плюс выпуски на разделку
       const h = RT.hopParts(p, rt);
-      const L = h.geom + h.vSrc + h.vTgt + h.panel + h.riser + h.stub;
+      const L = (h.geom + h.vSrc + h.vTgt + h.panel + h.riser + h.stub) * chainRuns(rt, RT.srcElOf?.(p, rt));
       const r = row(rt.circuitId);
       r.cableLen += L; r.crossings += (rt.throughWalls || []).length;
       if (rt.leg === "pri24" || rt.leg === "sec24") r.has24 = true; // линия с 24В-разводкой (до/от щита)
@@ -598,7 +601,9 @@
       // спуск и выпуск у ОБОИХ концов кабеля (RT.hopParts — единая раскладка с «По линиям»,
       // «Кабель по трассам» и путём питания точки)
       const h = RT.hopParts(p, r);
-      const part = { geom: h.geom, vert: h.vSrc + h.vTgt, panel: h.panel, riser: h.riser, stub: h.stub };
+      // Длина пути остаётся геометрической. В ведомости учитываем отдельный кабель на канал.
+      const runs = chainRuns(r, e2);
+      const part = { geom: h.geom * runs, vert: (h.vSrc + h.vTgt) * runs, panel: h.panel, riser: h.riser, stub: h.stub * runs };
       const L = part.geom + part.vert + part.panel + part.riser + part.stub;
       const toEl = r.toPanel ? null : elById(r.toId);
       const row = { routeId: r.id, circuitId: r.circuitId || null, room: roomNameOf(e2), part, L,

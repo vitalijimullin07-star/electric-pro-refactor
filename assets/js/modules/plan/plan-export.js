@@ -157,6 +157,10 @@
     if (pdfJob) { rooms().toast("PDF уже формируется."); return; }
     const p = core().project;
     if (!p || !(p.rooms || []).length || (!sections().size && !pdfLegend && !perRoom)) { rooms().toast("Выбери проект и разделы PDF."); return; }
+    const route = EP.Plan.Routes?.routeStatus?.(p);
+    if (route?.code === "busy") { rooms().toast("Дождись завершения пересчёта трасс."); return; }
+    if (p.routes?.length && route && !["none", "ok"].includes(route.code) &&
+        !window.confirm(route.text + " Сохранить PDF с текущими трассами?")) return;
     const job = new AbortController(); pdfJob = job;
     const status = (message) => rooms().openSheet(`<div class="ep-plan-srow" role="status">${esc(message)}</div><button type="button" class="ep-plan-tbtn ep-clickable" data-pxp-cancel>Отменить</button>`);
     try {

@@ -485,7 +485,7 @@
       tag(volts());
     } else if (t === "switch") {
       const kind = elem.swKind || "normal";
-      const n = kind === "normal" ? Math.max(1, Math.min(3, elem.keys || 1)) : 1;
+      const n = kind !== "dimmer" ? Math.max(1, Math.min(3, elem.keys || 1)) : 1;
       frame(s, s);
       const iw = s - 2.4 * k, kw = (2 * iw) / n;
       add("rect", { x: -iw, y: -iw, width: 2 * iw, height: 2 * iw, rx: 0.8 * k });
@@ -1319,7 +1319,11 @@
       // раз на рендер (не по каждой трассе), ручки тяги остаются только у самого
       // выбранного хопа (тянуть можно только его, остальные — просто светятся).
       const selRt = selRoute && (project.routes || []).find((r) => r.id === selRoute);
-      const chainIds = selRt && EP.Plan.Routes && EP.Plan.Routes.chainRouteIds ? EP.Plan.Routes.chainRouteIds(project, selRt) : null;
+      const picked = !printMode && EP.Plan.Elements?.selectedId?.();
+      const chosen = picked && project.elements.find(e => e.id === picked);
+      const source = selRt || (chosen && ["light", "switch", "bra", "track"].includes(chosen.type) &&
+        project.routes.find(r => r.fromId === picked));
+      const chainIds = source && EP.Plan.Routes?.chainRouteIds ? EP.Plan.Routes.chainRouteIds(project, source) : null;
       // Раньше свечение выбранной трассы было CSS `filter: drop-shadow(0 0 2px #fff)` —
       // «2px» здесь мировые единицы SVG-фильтра, они НЕ умножаются на k (в отличие от
       // stroke-width, который уже умножен на k, чтобы толщина держала постоянный размер
@@ -1777,7 +1781,7 @@
           }
           return; // не последнее звено — к лампе не рисуем, это сделает последнее
         }
-        const keys = elem.swKind && elem.swKind !== "normal" ? 1 : Math.max(1, elem.keys || 1);
+        const keys = elem.swKind === "dimmer" ? 1 : Math.max(1, elem.keys || 1);
         for (let ki = 0; ki < keys; ki++) {
           // ЦЕЛЕЙ у клавиши может быть НЕСКОЛЬКО (просьба пользователя: «с одной клавиши
           // включать 2 трансформатора, или одно питание сразу на три») — пунктир рисуем

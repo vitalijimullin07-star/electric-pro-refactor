@@ -89,6 +89,9 @@
 
 ## Задачи
 
+### Сверка путей питания и клавиш
+- Codex, main ffe9013b6d476afe8f203db84cdd7954fb61a67d, ветка codex/plan-feed-check. plan-calc.js, plan-routes.js, plan-rules.js, plan-elements.js, plan-geometry.js, plan-render.js, plan-export.js, test/run.js, pages/guide.html, журнал.
+
 ### Клавиши и проходные цепочки
 - Codex, main `36939aa83cfac7ce1d0aa2aa179e3f09dc5c9b97`, ветка `codex/lighting-keys`. Распределение света и направление связей. plan-geometry.js, plan-elements.js, plan-rooms.js, plan-render.js, plan-export.js, plan-routes.js по необходимости, тесты, гайд, журнал.
 - 11.12.2026 — Codex, #330, `a031e0a`, группы 4+3 и порядок проходных, 772 теста и PDF в Chromium.

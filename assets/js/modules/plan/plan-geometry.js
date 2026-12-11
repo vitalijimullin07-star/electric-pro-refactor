@@ -855,6 +855,15 @@
     write(ki, ids);
   };
 
+  G.switchGroup = (p, sw) => {
+    const group = new Set([sw]);
+    for (const item of group) {
+      for (const e of p.elements) {
+        if (e.type === "switch" && (item.chainNext === e.id || e.chainNext === item.id)) group.add(e);
+      }
+    }
+    return [...group];
+  };
   G.canLinkSwitch = (p, sw, next) => {
     if (!G.chainSw(sw) || !G.chainSw(next) || next.type !== "switch" || !G.sameFloor(p, sw, next)) return false;
     if (p.elements.some(e => e.id !== sw.id && e.chainNext === next.id)) return false;
@@ -892,7 +901,7 @@
         add(e.id, step + (i === 0 ? " Ввод" : i === chain.length - 1 ? " → свет" : "") +
           (e.chainNext ? " → " + numbers.get(e.chainNext) : ""));
       });
-      const keys = G.chainSw(sw) ? 1 : Math.max(1, sw.keys || 1);
+      const keys = Math.max(1, sw.keys || 1);
       if (keys < 2 && chain.length === 1) continue;
       const counts = [];
       for (let i = 0; i < keys; i++) {
@@ -922,7 +931,7 @@
     // (её читают проверки/расчёт/автоподбор); полный список — G.switchTargets ниже.
     const manualId = G.targetIdsOf(el, ki)[0];
     if (manualId) { const t = (project.elements || []).find((e) => e.id === manualId); if (t) return t; }
-    if (!el.circuitId) return null;
+    if (!el.circuitId || G.chainSw(el)) return null;
     // Ручное распределение отключает неявное дублирование на пустой клавише.
     if (el.type === "switch" && (ki > 0 || G.allTargetIds(el).length)) return null;
     const p0 = G.elemDrawPoint(project, el);
@@ -957,7 +966,7 @@
   // лента той же линии (QF) в той же комнате — отдельно от switchTarget, т.к. лента
   // не элемент (project.elements), а самостоятельная сущность (project.ledStrips).
   G.switchLedTarget = (project, el, keyIdx) => {
-    if (keyIdx > 0 || G.allTargetIds(el).length) return null;
+    if (keyIdx > 0 || G.chainSw(el) || G.allTargetIds(el).length) return null;
     if (!el || el.type !== "switch" || !el.circuitId || !el.wallId) return null;
     const p0 = G.elemDrawPoint(project, el);
     if (!p0) return null;
