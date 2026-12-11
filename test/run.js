@@ -12731,6 +12731,20 @@ test("фото: deleteProject чистит кэш фото своего прое
     ok(new Set(result.map(r => r.x)).size > 1);
   });
 
+  test("печать: находит узкий просвет между препятствиями вне восьми лучей", () => {
+    const bounds = { x: 0, y: 0, w: 200, h: 100 };
+    const obstacles = [{ x: 0, y: 0, w: 113, h: 100 }, { x: 137, y: 0, w: 63, h: 100 }];
+    const [box] = G.placePrintCallouts([{ id: "p", x: 88, y: 50, w: 20, h: 10 }], obstacles, bounds, 1);
+    ok(box.x >= 114 && box.x + box.w <= 136);
+    near(box.y, 45, 0.01);
+  });
+  test("печать: тесная комната не вынуждает уводить выноску к далёкой стене", () => {
+    const room = G.rectPoints(0, 0, 500, 300);
+    const [box] = G.placePrintCallouts([{ id: "p", x: 10, y: 150, room, w: 30, h: 12 }],
+      [{ x: 0, y: 0, w: 350, h: 300 }], { x: -100, y: 0, w: 600, h: 300 }, 2);
+    ok(box.x + box.w <= -2 && box.x > -40);
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);

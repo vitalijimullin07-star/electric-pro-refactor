@@ -1656,34 +1656,56 @@
         const box = makeBox(item.home.x, item.home.y);
         if (inBounds(box) && valid(box)) best = box;
       }
-      const step = Math.max(item.h + pad, pad * 4), candidates = [];
-      for (let ring = 1; ring <= 12; ring++) {
-        const d = ring * step;
-        [[item.x + d, item.y - item.h / 2], [item.x - d - item.w, item.y - item.h / 2],
-          [item.x - item.w / 2, item.y + d], [item.x - item.w / 2, item.y - d - item.h],
-          [item.x + d, item.y + d], [item.x - d - item.w, item.y + d],
-          [item.x + d, item.y - d - item.h], [item.x - d - item.w, item.y - d - item.h]].forEach(([x, y]) => {
-            const box = makeBox(x, y); if (!inBounds(box)) return;
-            const inside = item.room && G.printBoxInRoom(box, item.room);
-            const distance = Math.hypot(x + item.w / 2 - item.x, y + item.h / 2 - item.y);
-            candidates.push({ box, score: distance + (item.room && !inside ? bounds.w + bounds.h : 0) });
-          });
-      }
-      // Узкие свободные промежутки внутри своей комнаты могут не попасть на лучи.
-      // Дополняем их компактной сеткой, сохраняя сортировку по расстоянию.
-      if (item.room) {
-        const xs = item.room.map(p => p.x), ys = item.room.map(p => p.y);
-        const dx = Math.max(item.w / 2, pad * 2), dy = Math.max(item.h / 2, pad * 2);
-        const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
-        const count = Math.max(1, Math.ceil((x1 - x0) / dx) * Math.ceil((y1 - y0) / dy));
-        const stride = Math.max(1, Math.sqrt(count / 400));
-        for (let y = y0 + pad; y + item.h < y1; y += dy * stride) for (let x = x0 + pad; x + item.w < x1; x += dx * stride) {
-          const box = makeBox(x, y);
-          if (inBounds(box) && G.printBoxInRoom(box, item.room)) candidates.push({ box, score: Math.hypot(x + item.w / 2 - item.x, y + item.h / 2 - item.y) });
+      // На каждой горизонтали сдвигаем рамку до ближайшего свободного края.
+      // Старый поиск по восьми лучам пропускал промежутки между соседними числами.
+      if (!best) {
+        const left = bounds.x + pad, rightEdge = bounds.x + bounds.w - pad - item.w;
+        const top = bounds.y + pad, bottom = bounds.y + bounds.h - pad - item.h;
+        const cx = item.x - item.w / 2, cy = item.y - item.h / 2;
+        const pitch = Math.max(pad, item.h / 3, bounds.h / 300);
+        const roomXs = item.room && item.room.map(p => p.x);
+        const roomLeft = roomXs && Math.min(...roomXs) + pad;
+        const roomRight = roomXs && Math.max(...roomXs) - item.w - pad;
+        let score = Infinity;
+        const row = y => {
+          if (y < top || y > bottom || Math.abs(y - cy) >= score) return;
+          const spans = [];
+          for (const b of used) {
+            if (y < b.y + b.h + pad && y + item.h + pad > b.y)
+              spans.push([b.x - item.w - pad, b.x + b.w + pad]);
+          }
+          spans.sort((a, b) => a[0] - b[0]);
+          const checkSpan = (lo, hi) => {
+            if (lo > hi) return;
+            const x = Math.max(lo, Math.min(hi, cx)), box = makeBox(x, y);
+            const distance = Math.hypot(x - cx, y - cy);
+            if (distance >= score || !valid(box)) return;
+            // Предпочитаем свою комнату, но не тянем линию через всю квартиру.
+            const cost = distance + (item.room && !G.printBoxInRoom(box, item.room) ? 3 * item.h : 0);
+            if (cost < score) { best = box; score = cost; }
+          };
+          const consider = (lo, hi) => {
+            checkSpan(lo, hi);
+            if (roomXs && (cx < roomLeft || cx > roomRight))
+              checkSpan(Math.max(lo, roomLeft), Math.min(hi, roomRight));
+          };
+          let start = left;
+          for (const [a, b] of spans) {
+            consider(start, Math.min(rightEdge, a - 0.001));
+            start = Math.max(start, b + 0.001);
+            if (start > rightEdge) return;
+          }
+          consider(start, rightEdge);
+        };
+        if (left <= rightEdge && top <= bottom) {
+          const y0 = Math.max(top, Math.min(bottom, cy));
+          row(y0);
+          for (let d = pitch; d <= bottom - top && d < score; d += pitch) {
+            row(y0 - d); row(y0 + d);
+          }
+          row(top); row(bottom);
         }
       }
-      candidates.sort((a, b) => a.score - b.score);
-      if (!best) { const choice = candidates.find(c => valid(c.box)); if (choice) best = choice.box; }
       if (!best) {
         if (outsideY + item.h > bounds.y + bounds.h && outsideY > bounds.y + pad) {
           outsideX += columnWidth + pad * 4; outsideY = bounds.y + pad; columnWidth = 0;
