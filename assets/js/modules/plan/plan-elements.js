@@ -150,7 +150,7 @@
     swMulti: "Целей на клавишу можно назначить НЕСКОЛЬКО — тап по чипу добавляет/убирает (например 2 трансформатора или три вывода 24В с одной клавиши). «Авто» снимает все ручные.",
     swKindLbl: "Тип:", swNormal: "Обычный", swPass: "Проходной", swCross: "Перекрёстный", swDimmer: "Диммер",
     swKeysLbl: "Клавиш:", swChain: "Цепочка — следующий:", swChainLast: "Это последнее звено → к лампе",
-    swChainNone: "нет других выключателей в комнате для связи",
+    swChainNone: "На этаже нет свободного проходного или перекрёстного выключателя",
     beamSide: "Сторона перегородки:", beamSideFlip: "⇅ На другую сторону"
   };
   const OUT_LAYERS = [["power", "outPower"], ["lv", "outLv"]];
@@ -1060,6 +1060,8 @@
     const opts = pool.filter((e) => e.id !== el.id && SW_TARGET_TYPES[e.type] &&
       (el.type !== "zigbee" || (G().zigbeeTarget(e) && G().sameFloor(p, el, e))));
     const keys = (el.swKind || "normal") !== "normal" ? 1 : Math.max(1, el.keys || 1);
+    const numbers = EP.Plan.Export?.numbered(p) || new Map();
+    const tag = e => numbers.get(e.id) || ((TYPES[e.type] || {}).glyph || "?") + " №" + (p.elements.indexOf(e) + 1);
     const rows = [];
     for (let ki = 0; ki < keys; ki++) {
       // целей у клавиши может быть НЕСКОЛЬКО (просьба пользователя: «на одну клавишу
@@ -1073,14 +1075,15 @@
       // отдельным подсвеченным чипом, иначе назначение выглядело бы потерянным
       const foreign = manualIds.filter((id) => !opts.some((e) => e.id === id)).map((id) => {
         const fe = (p.elements || []).find((e) => e.id === id);
-        return fe ? `<button type="button" class="ep-plan-chip ep-clickable on" data-pe-target="${ki}:${esc(id)}">${esc((TYPES[fe.type] || {}).glyph || "?")} ✓</button>` : "";
+        return fe ? `<button type="button" class="ep-plan-chip ep-clickable on" data-pe-target="${ki}:${esc(id)}">${esc(tag(fe))} ✓</button>` : "";
       }).join("");
-      rows.push(`<div class="ep-plan-srow">${label}${manualIds.length > 1 ? ` <span class="ep-plan-dim">(${manualIds.length})</span>` : ""}
-        <button type="button" class="ep-plan-chip ep-clickable ${!hasManual ? "on" : ""}" data-pe-target="${ki}:auto">${el.type === "zigbee" ? "Снять выбор" : T.swAuto}${!hasManual && auto ? " → " + esc((TYPES[auto.type] || {}).glyph || "") : ""}</button>
+      rows.push(`<div class="ep-plan-srow">${label}${keys > 1 || manualIds.length > 1 ? ` <span class="ep-plan-dim">(${manualIds.length})</span>` : ""}
+        <button type="button" class="ep-plan-chip ep-clickable ${!hasManual ? "on" : ""}" data-pe-target="${ki}:auto">${el.type === "zigbee" ? "Снять выбор" : keys > 1 && (ki > 0 || G().allTargetIds(el).length) ? "Снять выбор" : T.swAuto}${!hasManual && auto ? " → " + esc(tag(auto)) : ""}</button>
         <button type="button" class="ep-plan-chip ep-clickable" data-pe-picktarget="${ki}">${T.swPick}</button>${foreign}
-        ${opts.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${manualIds.indexOf(e.id) >= 0 ? "on" : ""}" data-pe-target="${ki}:${esc(e.id)}">${esc((TYPES[e.type] || {}).glyph || "?")} ${Math.round(e.params ? (e.params.x || 0) : e.offset)}</button>`).join("")}
+        ${opts.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${manualIds.indexOf(e.id) >= 0 ? "on" : ""}" data-pe-target="${ki}:${esc(e.id)}">${esc(tag(e))}</button>`).join("")}
       </div>`);
     }
+    if (keys > 1) rows.push('<div class="ep-plan-srow ep-plan-hintrow">Нажми точку в строке нужной клавиши, чтобы перенести её. Повторное нажатие снимает назначение.</div>');
     if (rows.length) rows.push(`<div class="ep-plan-srow ep-plan-hintrow">${T.swMulti}</div>`);
     return rows.join("");
   }
@@ -1089,11 +1092,12 @@
   function switchChainRow(el) {
     if (!G().chainSw(el)) return "";
     const p = core().project;
-    const roomId = el.wallId ? String(el.wallId).split(":")[0] : null;
-    const pool = (roomId ? G().elementsInRoom(p, roomId) : p.elements).filter((e) => e.id !== el.id && e.type === "switch");
-    return `<div class="ep-plan-srow">${T.swChain}
+    const pool = p.elements.filter(e => G().canLinkSwitch(p, el, e));
+    const numbers = EP.Plan.Export?.numbered(p) || new Map();
+    const step = G().lightLabels(p, numbers, el.id).get(el.id);
+    return `<div class="ep-plan-srow">${esc(numbers.get(el.id) || "")} ${esc(step || "")} ${T.swChain}
       <button type="button" class="ep-plan-chip ep-clickable ${!el.chainNext ? "on" : ""}" data-pe-chain="">${T.swChainLast}</button>
-      ${pool.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${el.chainNext === e.id ? "on" : ""}" data-pe-chain="${esc(e.id)}">${esc(SW_KIND_GLYPH[e.swKind || "normal"])} ${Math.round(e.offset)}</button>`).join("")}
+      ${pool.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${el.chainNext === e.id ? "on" : ""}" data-pe-chain="${esc(e.id)}">${esc(SW_KIND_GLYPH[e.swKind || "normal"])} ${esc(numbers.get(e.id) || e.offset)}</button>`).join("")}
       ${!pool.length ? `<span class="ep-plan-modehint">${T.swChainNone}</span>` : ""}
     </div>`;
   }
@@ -1487,8 +1491,7 @@
         const i = cur.indexOf(val);
         next = i >= 0 ? cur.filter((x) => x !== val) : cur.concat([val]);
       }
-      el.targetIds[ki] = next.length > 1 ? next : (next[0] || null);
-      if (ki === 0) el.targetId = next.length === 1 ? next[0] : null; // legacy-алиас: только когда цель одна
+      G().setKeyTargets(el, ki, next);
       const tgt = val !== "auto" && next.indexOf(val) >= 0 ? (c.project.elements || []).find((e) => e.id === val) : null;
       if (tgt) syncTargetCircuit(el, tgt);
       const hadRoutes = (c.project.routes || []).length > 0;
@@ -1530,11 +1533,17 @@
     }
     if ((b = t.closest("[data-pe-swkeys]"))) {
       const c = core(), el = current(); if (!el || el.type !== "switch") return;
-      c.commit(); el.keys = Number(b.getAttribute("data-pe-swkeys")) || 1; c.persist("elem-swkeys"); openEditor(el); return;
+      const count = Number(b.getAttribute("data-pe-swkeys")) || 1;
+      if ((el.targetIds || []).slice(count).some(ids => Array.isArray(ids) ? ids.length : ids)) {
+        toast("Сначала перенеси свет с убираемой клавиши или сними назначение."); return;
+      }
+      c.commit(); el.keys = count; c.persist("elem-swkeys"); openEditor(el); rooms().renderScene(); return;
     }
     if ((b = t.closest("[data-pe-chain]"))) {
       const c = core(), el = current(); if (!el || el.type !== "switch") return;
-      c.commit(); el.chainNext = b.getAttribute("data-pe-chain") || null; c.persist("elem-chain"); openEditor(el); rooms().renderScene(); return;
+      const id = b.getAttribute("data-pe-chain");
+      if (id && !G().canLinkSwitch(c.project, el, c.project.elements.find(e => e.id === id))) return;
+      c.commit(); el.chainNext = id || null; c.persist("elem-chain"); openEditor(el); rooms().renderScene(); return;
     }
     if ((b = t.closest("[data-pe-circ]"))) {
       const c = core(), el = current(); if (!el) return;

@@ -838,6 +838,73 @@
     if (el && el.targetId) push(el.targetId);
     return out;
   };
+  // Одинаковая операция для чипов и выбора тапом. При переносе сохраняем остальные цели.
+  G.setKeyTargets = (sw, ki, ids) => {
+    sw.targetIds = sw.targetIds || [];
+    const write = (i, list) => {
+      sw.targetIds[i] = list.length > 1 ? list : (list[0] || null);
+      if (!i) sw.targetId = list.length === 1 ? list[0] : null;
+    };
+    if (sw.type === "switch") {
+      for (let i = 0; i < Math.max(sw.keys || 1, sw.targetIds.length); i++) {
+        if (i === ki) continue;
+        const old = G.targetIdsOf(sw, i), rest = old.filter(id => !ids.includes(id));
+        if (rest.length !== old.length) write(i, rest);
+      }
+    }
+    write(ki, ids);
+  };
+
+  G.canLinkSwitch = (p, sw, next) => {
+    if (!G.chainSw(sw) || !G.chainSw(next) || next.type !== "switch" || !G.sameFloor(p, sw, next)) return false;
+    if (p.elements.some(e => e.id !== sw.id && e.chainNext === next.id)) return false;
+    const seen = new Set([sw.id]);
+    for (let e = next; e; e = e.chainNext && p.elements.find(t => t.id === e.chainNext)) {
+      if (seen.has(e.id)) return false;
+      seen.add(e.id);
+    }
+    return true;
+  };
+
+  // Подписи логической схемы строятся один раз по полному плану до разбиения PDF на комнаты.
+  G.lightLabels = (p, numbers, selected) => {
+    const labels = new Map(), prev = new Set(), byId = new Map();
+    for (const e of p.elements) {
+      byId.set(e.id, e);
+      if (e.type === "switch" && e.chainNext) prev.add(e.chainNext);
+    }
+    const add = (id, label) => labels.set(id, labels.has(id) ? labels.get(id) + " · " + label : label);
+    for (const head of p.elements) {
+      if (head.type !== "switch" || prev.has(head.id)) continue;
+      const chain = [], seen = new Set();
+      let sw = head;
+      while (sw && sw.type === "switch" && !seen.has(sw.id)) {
+        chain.push(sw);
+        seen.add(sw.id);
+        if (!sw.chainNext) break;
+        sw = byId.get(sw.chainNext);
+      }
+      if (!sw || sw.type !== "switch" || sw.chainNext) continue;
+      if (selected && !seen.has(selected) && !G.allTargetIds(sw).includes(selected)) continue;
+      const name = numbers.get(sw.id);
+      if (chain.length > 1) chain.forEach((e, i) => {
+        const step = (i + 1) + "/" + chain.length;
+        add(e.id, step + (i === 0 ? " Ввод" : i === chain.length - 1 ? " → свет" : "") +
+          (e.chainNext ? " → " + numbers.get(e.chainNext) : ""));
+      });
+      const keys = G.chainSw(sw) ? 1 : Math.max(1, sw.keys || 1);
+      if (keys < 2 && chain.length === 1) continue;
+      const counts = [];
+      for (let i = 0; i < keys; i++) {
+        const ids = G.targetIdsOf(sw, i).filter(id => byId.has(id));
+        ids.forEach(id => add(id, name + "·К" + (i + 1)));
+        counts.push("К" + (i + 1) + "×" + ids.length);
+      }
+      if (keys > 1) add(sw.id, counts.join(" "));
+    }
+    return labels;
+  };
+
   // Куда идёт свет от выключателя: ручное назначение (el.targetId) — приоритет;
   // иначе АВТО — ближайшая лампа/вывод той же ЛИНИИ (QF) в той же комнате
   // (без линии связь не рисуем — слишком много ложных совпадений).
@@ -856,6 +923,8 @@
     const manualId = G.targetIdsOf(el, ki)[0];
     if (manualId) { const t = (project.elements || []).find((e) => e.id === manualId); if (t) return t; }
     if (!el.circuitId) return null;
+    // Ручное распределение отключает неявное дублирование на пустой клавише.
+    if (el.type === "switch" && (ki > 0 || G.allTargetIds(el).length)) return null;
     const p0 = G.elemDrawPoint(project, el);
     if (!p0) return null;
     const roomId = el.wallId ? String(el.wallId).split(":")[0] : null;
@@ -888,6 +957,7 @@
   // лента той же линии (QF) в той же комнате — отдельно от switchTarget, т.к. лента
   // не элемент (project.elements), а самостоятельная сущность (project.ledStrips).
   G.switchLedTarget = (project, el, keyIdx) => {
+    if (keyIdx > 0 || G.allTargetIds(el).length) return null;
     if (!el || el.type !== "switch" || !el.circuitId || !el.wallId) return null;
     const p0 = G.elemDrawPoint(project, el);
     if (!p0) return null;

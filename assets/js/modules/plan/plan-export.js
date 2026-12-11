@@ -48,13 +48,13 @@
     full: ["Полный проект", null, true, true, true, true]
   };
   let profile = "", perRoom = false, mono = false, logo = "", stampOrg = "", stampProject;
-  const flags = { qf: true, height: true, names: true, dims: null, numbers: false, cables: false };
+  const flags = { qf: true, height: true, names: true, dims: null, numbers: false, links: false, cables: false };
   function chooseProfile(id) {
     const row = profiles[id]; if (!row) return;
     profile = id;
     pdfSections = new Set(row[1] ? row[1].split(" ") : SECTIONS.map(s => s.id));
     pdfLegend = true; perRoom = ["installer", "finish", "full"].includes(id);
-    Object.assign(flags, { qf: row[2], height: row[3], dims: row[4], cables: row[5], names: true, numbers: id === "installer" || id === "finish" });
+    Object.assign(flags, { qf: row[2], height: row[3], dims: row[4], cables: row[5], names: true, links: id === "installer" || id === "full", numbers: id === "installer" || id === "finish" });
   }
   function numbered(p) {
     const codes = { socket: "Р", switch: "В", light: "С", bra: "Бр", track: "Тр" }, counts = {}, map = new Map();
@@ -113,7 +113,11 @@
     }
   }
   function pdfProject(p) {
-    if (flags.numbers) p = Object.assign({}, p, { printNumbers: numbered(p) });
+    if (flags.numbers || flags.links) {
+      const tags = numbered(p);
+      p = Object.assign({}, p, { printNumbers: flags.numbers ? tags : null,
+        lightTags: flags.links ? tags : null, lightLabels: flags.links ? G().lightLabels(p, tags) : null });
+    }
     if (pdfSymbols === "current") return p;
     return Object.assign({}, p, { settings: Object.assign({}, p.settings, { symbolStyle: pdfSymbols, realScale: false }) });
   }
@@ -265,7 +269,9 @@
       const e = byId.get(group.getAttribute("data-e"));
       const pt = e && G().elemDrawPoint(p, e); if (!pt) return;
       const labels = Array.from(group.querySelectorAll(".ep-plan-qf,.ep-plan-hlabel"));
-      const number = p.printNumbers?.get(e.id);
+      const link = p.lightLabels?.get(e.id);
+      if (link) labels.push(make("text", {}, link));
+      const number = p.printNumbers?.get(e.id) || (link && e.type === "switch" && p.lightTags.get(e.id));
       const dims = dimensions.get(e.id);
       if (dims?.length) labels.push(make("text", {}, dims.map(G().dimensionLabel).join(" ") + " см"));
       if (number) labels.unshift(make("text", {}, number));
@@ -1857,7 +1863,7 @@
       <i>${on ? "✓" : ""}</i><span>${s.name}</span><b>${lbl}</b></button>`;
   }
   function albumControls(p, out) {
-    const toggles = { qf: "QF", height: "Высоты", names: "Названия комнат", dims: "Размеры", numbers: "Номера точек", cables: "Марки кабелей" };
+    const toggles = { qf: "QF", height: "Высоты", names: "Названия комнат", dims: "Размеры", numbers: "Номера точек", links: "Клавиши и проходные", cables: "Марки кабелей" };
     const checked = v => v ? "checked" : "";
     return `<div class="ep-plan-srow"><label>Профиль <select data-album-profile><option value="">Свои настройки</option>${Object.entries(profiles).map(([id, v]) => `<option value="${id}" ${profile === id ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label></div>
       <div class="ep-plan-srow"><label><input type="checkbox" data-album-rooms ${checked(perRoom)}> Монтажный лист каждой комнаты без трасс (${(p.rooms || []).filter(r => r.points?.length >= 3).length})</label></div>
@@ -1917,7 +1923,7 @@
       if (t.value) chooseProfile(t.value);
       else {
         profile = ""; pdfSections = null; perRoom = false; pdfLegend = true;
-        Object.assign(flags, { qf: true, height: true, names: true, dims: null, numbers: false, cables: false });
+        Object.assign(flags, { qf: true, height: true, names: true, dims: null, numbers: false, links: false, cables: false });
       }
     }
     else if (t.matches("[data-album-rooms]")) perRoom = t.checked;

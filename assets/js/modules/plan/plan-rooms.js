@@ -534,8 +534,7 @@
         // выбор той же точки ничего не дублирует
         const curT = G().targetIdsOf ? G().targetIdsOf(sw, pick.ki) : [];
         const nextT = curT.indexOf(hit.el.id) >= 0 ? curT : curT.concat([hit.el.id]);
-        sw.targetIds[pick.ki] = nextT.length > 1 ? nextT : (nextT[0] || null);
-        if (pick.ki === 0) sw.targetId = nextT.length === 1 ? nextT[0] : null; // legacy-алиас клавиши 0
+        G().setKeyTargets(sw, pick.ki, nextT);
         // линия цели — автоматически (220В-цель = линия выключателя, «Вывод 24В» — своя
         // 24В-линия): тот же хелпер, что и у чипов выбора цели в редакторе точки
         if (EP.Plan.Elements.syncTargetCircuit) EP.Plan.Elements.syncTargetCircuit(sw, hit.el);
