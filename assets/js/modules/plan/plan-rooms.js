@@ -1635,6 +1635,7 @@
     const at = roomAttached(p, room);
     const xy = (q) => ({ x: q.x, y: q.y });
     return {
+      before: G().geomProblems(p, floorRoomIds(p, room)),
       room, at,
       pts: (room.points || []).map(xy),
       els: at.els.map((el) => ({ x: el.params.x, y: el.params.y })),
@@ -1706,6 +1707,15 @@
   }
   // публичный перенос на заданный сдвиг (стрелки в шторке + тесты): одна транзакция
   // commit → мутация → persist("room-move"), т.е. отменяется одним ↶
+  function checkRoomMove(c, p, snap) {
+    const problems = G().newProblems(snap.before, G().geomProblems(p, floorRoomIds(p, snap.room)));
+    // Временное наложение допустимо при перестановке, но явно предупреждаем о нём.
+    const overlap = problems.find(issue => issue.key.startsWith("overlap:"));
+    if (overlap) { flash(overlap.msg + ". Проверь положение или отмени перенос."); return true; }
+    if (!problems.length) return true;
+    c.rollback(); renderScene(); flash(problems[0].msg + " — перенос отменён.");
+    return false;
+  }
   function moveRoom(roomId, dx, dy, opts) {
     const c = core(), p = c.project;
     const room = p && (p.rooms || []).find((r) => r.id === roomId);
@@ -1715,6 +1725,7 @@
     if (!d.x && !d.y) return { x: 0, y: 0 };
     c.commit();
     applyRoomMove(snap, d.x, d.y);
+    if (!checkRoomMove(c,p,snap)) return null;
     c.persist("room-move");
     renderScene();
     return d;
@@ -1784,6 +1795,7 @@
         const d = snapRoomMove(p, snap, acc.x, acc.y);
         applyRoomMove(snap, d.x, d.y);
         dropLiftNodes();
+        if (!checkRoomMove(c,p,snap)) { snap = null; acc = null; return; }
         c.persist("room-move");
         snap = null; acc = null;
         R.mvLast = d;
@@ -1857,6 +1869,8 @@
             if (fl) op.flip = fl;
           }
           op.offset = Math.round(fit);
+          if (phase === "move") flash("От начала стены " + op.offset + " см · до конца " +
+            Math.round(wl.len - op.offset - op.width) + " см");
         }
       }
       // палец вне зоны любой стены — проём просто остаётся там, где был (не отвязываем

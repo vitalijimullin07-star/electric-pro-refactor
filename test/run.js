@@ -12842,6 +12842,21 @@ test("фото: deleteProject чистит кэш фото своего прое
     eq(G.switchGroup(p,b).length,2);
   });
 
+  test("комнаты: общая стена разрешена, наложение и выход группы запрещены", () => {
+    const p = M.newProject("x"), a=M.newRoom(G.rectPoints(0,0,400,300),"А");
+    const b=M.newRoom(G.rectPoints(400,0,400,300),"Б");
+    p.rooms.push(a,b);
+    ok(!G.roomsOverlap(a,b)); ok(G.roomsOverlap(a,a));
+    const points=[100,390].map(x=>({type:"light",id:String(x),params:{x,y:100}}));
+    p.elements.push(...points);
+    eq(G.shiftPoints(p,points,20,0),null);
+    eq(G.shiftPoints(p,points,-20,0)[1].params.x,370);
+    eq(points[1].params.x,390);
+    const before=G.geomProblems(p);
+    a.points=G.rectPoints(0,0,300,300);
+    ok(G.newProblems(before,G.geomProblems(p)).length);
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);
