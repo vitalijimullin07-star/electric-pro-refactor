@@ -235,12 +235,18 @@
       Object.entries({ x: box.x, y: box.y, w: box.w, h: box.h, ax: pt.x, ay: pt.y }).forEach(([k, v]) => g.setAttribute("data-" + k, v));
       g.setAttribute("data-manual", box.manual ? "1" : "0");
       g.insertBefore(make("rect", { x: 0, y: 0, width: box.w, height: box.h, fill: "white", "fill-opacity": 0.95, stroke: "none" }), g.firstChild);
-      const side = box.x > pt.x ? box.x : box.x + box.w, bottom = box.y + box.h;
-      const line = make("path", { d: `M${pt.x} ${pt.y}L${side} ${bottom}H${side === box.x ? box.x + box.w : box.x}`,
-        fill: "none", stroke: color, "stroke-width": font * 0.09, class: "ep-print-leader", "data-for": box.id });
-      // Линии под символами и под белыми подложками всех подписей.
-      const unchangedDimension = g.classList.contains("ep-print-dimension") && Math.abs(box.x + box.w / 2 - pt.x) < 0.01 && Math.abs(box.y + box.h / 2 - pt.y) < 0.01;
-      if (!unchangedDimension) svg.insertBefore(line, svg.querySelector(".ep-print-callout"));
+      const side = box.x + box.w / 2 > pt.x ? box.x : box.x + box.w, bottom = box.y + box.h;
+      const dimension = g.classList.contains("ep-print-dimension");
+      const endX = Math.max(box.x, Math.min(box.x + box.w, pt.x));
+      const endY = Math.max(box.y, Math.min(bottom, pt.y));
+      // Размеру достаточно короткого указателя до ближайшего края текста.
+      // У QF/h остаётся полка, соединённая с ближайшим концом.
+      if (!dimension || endX !== pt.x || endY !== pt.y) {
+        const tip = dimension ? `L${endX} ${endY}` : `L${side} ${bottom}H${side === box.x ? box.x + box.w : box.x}`;
+        const line = make("path", { d: `M${pt.x} ${pt.y}${tip}`, fill: "none", stroke: color,
+          "stroke-width": font * (dimension ? 0.06 : 0.09), class: "ep-print-leader", "data-for": box.id });
+        svg.insertBefore(line, svg.querySelector(".ep-print-callout"));
+      }
       maxX = Math.max(maxX, box.x + box.w + pad); maxY = Math.max(maxY, bottom + pad);
     });
     svg.setAttribute("viewBox", `${bounds.x} ${bounds.y} ${maxX - bounds.x} ${maxY - bounds.y}`);
@@ -1844,7 +1850,7 @@
     d.target = { x, y, bounds: { x: vb.x, y: vb.y, w: vb.width, h: vb.height } }; d.node.setAttribute("transform", `translate(${x} ${y})`);
     const id = d.node.getAttribute("data-for"), line = Array.from(d.svg.querySelectorAll(".ep-print-leader")).find(n => n.getAttribute("data-for") === id);
     const ax = Number(d.node.getAttribute("data-ax")), ay = Number(d.node.getAttribute("data-ay")), w = Number(d.node.getAttribute("data-w")), h = Number(d.node.getAttribute("data-h"));
-    if (line) line.setAttribute("d", `M${ax} ${ay}L${x > ax ? x : x + w} ${y + h}H${x > ax ? x + w : x}`);
+    if (line) line.setAttribute("d", `M${ax} ${ay}L${x + w / 2 > ax ? x : x + w} ${y + h}H${x + w / 2 > ax ? x + w : x}`);
     e.preventDefault(); e.stopImmediatePropagation();
   }, true);
   const endCalloutDrag = e => {
