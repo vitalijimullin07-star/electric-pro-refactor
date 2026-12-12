@@ -12826,6 +12826,20 @@ test("фото: deleteProject чистит кэш фото своего прое
     eq(copy.rooms.length,1); eq(copy.elements.length,1); eq(copy.elements[0].type,"light"); eq(copy.openings.length,1);
     eq(JSON.stringify(p),before);
   });
+  test("быстрый PDF: только активный этаж, без сброса профиля и легенды", () => {
+    const {EP: ep} = loadPlan(), ex = ep.Plan.Export, p = ep.Plan.Core.createProject("Экспорт");
+    const second = M.newFloor("Верхний этаж");
+    p.floors.push(second);
+    for (const f of p.floors) p.rooms.push({...M.newRoom(G.rectPoints(0,0,400,300),"Комната"), floorId:f.id});
+    p.activeFloorId = second.id;
+    ex.chooseProfile("installer");
+    const before = ex.albumOutline(p).total;
+    const html = ex.sheetHtml(p, true);
+    eq((html.match(/<div class="sheet">/g)||[]).length, 1);
+    ok(html.includes(second.name));
+    eq((ex.sheetHtml(p).match(/<div class="sheet">/g)||[]).length, before);
+    eq(p.activeFloorId,second.id);
+  });
   test("печать: полный профиль и монтажник добавляют лист на каждую комнату", () => {
     const {EP: ep} = loadPlan(), ex = ep.Plan.Export, p = ep.Plan.Core.createProject("Профили");
     p.rooms.push(ep.Plan.Core.model.newRoom(ep.Plan.Geometry.rectPoints(0,0,300,300), "Комната"));

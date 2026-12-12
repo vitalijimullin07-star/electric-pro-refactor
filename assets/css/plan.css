@@ -1507,3 +1507,11 @@ body[data-visual-mode="day"] .ep-plan-guidenum, .ep-plan.is-paper .ep-plan-guide
 .ep-plan-sheet input.is-locked, .ep-plan-sheet textarea.is-locked, .ep-plan-sheet select.is-locked { border-style: dashed; }
 .ep-plan.is-locked .ep-plan-sheet .ep-plan-danger { display: none; }
 .ep-plan.is-locked #ep-plan-modehint::before { content: "🔒 Просмотр — менять нельзя. "; font-weight: 600; }
+
+/* Подготовка PDF продолжается при работе с планом и карточками. */
+.ep-plan-pdf-job {
+  position: fixed; z-index: 11000; top: max(6px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; width: max-content; max-width: 94vw;
+  box-sizing: border-box; padding: 6px 12px; border-radius: 12px; font: 600 13px system-ui;
+  color: var(--text, #e8eef7); background: rgb(var(--card-bg-rgb, 15, 23, 42)); box-shadow: 0 3px 14px #0003;
+}
