@@ -321,6 +321,7 @@ body[data-visual-mode="day"] .ep-plan-item-main { color: #0f172a; }
   color: var(--muted, #94a3b8); font: 700 13px system-ui; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
 }
+.ep-plan-gtab[data-plan-steps] { flex: 0 0 auto; }
 .ep-plan-gtab.on { background: var(--accent, #38bdf8); border-color: transparent; color: #06121f; }
 body[data-visual-mode="day"] .ep-plan-gtab { background: #fff; border-color: #cbd5e1; color: #475569; }
 /* текст активной вкладки — тёмный, как ночью: белый на стандартном зелёном давал контраст
@@ -1515,3 +1516,10 @@ body[data-visual-mode="day"] .ep-plan-guidenum, .ep-plan.is-paper .ep-plan-guide
   box-sizing: border-box; padding: 6px 12px; border-radius: 12px; font: 600 13px system-ui;
   color: var(--text, #e8eef7); background: rgb(var(--card-bg-rgb, 15, 23, 42)); box-shadow: 0 3px 14px #0003;
 }
+
+.ep-plan-sheet .ep-plan-step {
+  border-radius: 12px; display: flex; flex-direction: column; gap: 3px; align-items: flex-start;
+  white-space: normal; overflow-wrap: anywhere; text-align: left; padding: 9px 12px;
+}
+.ep-plan-step span { font-weight: 400; }
+.ep-plan-step strong { border-left: 3px solid var(--accent, #38bdf8); padding-left: 6px; }

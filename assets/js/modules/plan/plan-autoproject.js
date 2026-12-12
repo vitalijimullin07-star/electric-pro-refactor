@@ -668,6 +668,10 @@
         const made = apply(prop);
         rooms().closeSheet();
         if (rooms().renderScene) rooms().renderScene();
+        if (EP.Plan.Mount?.reviewLight && core().project.elements.some(e => e.type === "switch")) {
+          rooms().setMode("view");
+          return EP.Plan.Mount.reviewLight(made ? made.length : 0);
+        }
         if (rooms().toast) rooms().toast(`Готово: линий ${made ? made.length : 0}. Проверь в ▤ Схеме и ✅ Проверках.`);
         return;
       }

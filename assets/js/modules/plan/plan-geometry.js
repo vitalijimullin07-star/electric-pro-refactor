@@ -871,6 +871,26 @@
     write(ki, ids);
   };
 
+  // Предложение для явного подтверждения. Не угадываем разделение по клавишам,
+  // не меняем линии и не забираем нагрузку у другого управляющего устройства.
+  G.lightSuggestions = p => {
+    const floor = G.floorScoped(p), groups = [];
+    const taken = new Set((p.elements || []).flatMap(G.allTargetIds));
+    for (const room of floor.rooms) {
+      const items = G.elementsInRoom(floor,room.id);
+      const switches = items.filter(e => ["switch","zigbee","pir","lux"].includes(e.type));
+      if (switches.length !== 1) continue;
+      const sw = switches[0];
+      if (sw.type !== "switch" || !sw.circuitId || (sw.keys || 1) !== 1 || G.allTargetIds(sw).length ||
+          (sw.swKind && sw.swKind !== "normal") || sw.chainNext || floor.elements.some(e => e.chainNext === sw.id)) continue;
+      const targets = items.filter(e => e.type === "light" && e.circuitId === sw.circuitId && !taken.has(e.id));
+      if (!targets.length) continue;
+      groups.push({room,sw,targets});
+      targets.forEach(e => taken.add(e.id));
+    }
+    return groups;
+  };
+
   G.switchGroup = (p, sw) => {
     const group = new Set([sw]);
     for (const item of group) {
