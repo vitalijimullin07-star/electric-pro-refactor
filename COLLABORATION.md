@@ -89,6 +89,9 @@
 
 ## Задачи
 
+### Печать альбома и контроль выносок
+- Codex, main 2a68df9e4e9557c7030a30d1d7caa568d97c4e4a, ветка codex/plan-print-audit. plan-export.js, plan-render.js, plan-pdf-file.js, test/run.js, pages/guide.html, журнал.
+
 ### Контроль геометрии и перенос точек
 - Codex, main d55598115b34c3dc756ce5c95b511fa8b859c0b5, ветка codex/plan-edit-guards. plan-geometry.js, plan-rooms.js, plan-rules.js, plan-elements.js, test/run.js, pages/guide.html, журнал.
 - 11.12.2026 — Codex, #332, `a984bf8`, 774 теста, Chromium на демо и сдвиг двух светильников с отменой.

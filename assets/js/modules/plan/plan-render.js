@@ -1210,7 +1210,7 @@
           // Значение — G.wallDimOffOf: вынос ЭТОЙ стены (room.wallDimOff[i], ставится
           // тягой цифры в режиме ⟷), иначе общий settings.dimOffset. Отрицательный вынос
           // честно переносит цепочку на другую сторону стены.
-          const off2 = G.wallDimOffOf(project, w);
+          const off2 = printMode && ui.outsideDims ? Math.max(19 * k, G.wallDimOffOf(project, w)) : G.wallDimOffOf(project, w);
           const tick = 4 * k, fs2 = CHAIN_FS * k;
           const base = (d) => { const p = G.pointAtOffset(w, d); return { x: p.x + nx * off2, y: p.y + ny * off2 }; };
           const st2 = chain.stations;
@@ -1737,7 +1737,7 @@
     // Цепочка проходных/перекрёстных: провод к СЛЕДУЮЩЕМУ звену (chainNext) —
     // к лампе идёт только ОТ ПОСЛЕДНЕГО звена (без chainNext), не от каждого.
     // Многоклавишный обычный выключатель — своя связь на каждую клавишу.
-    if (!only && layerOn(project, "light")) {
+    if (!only && layerOn(project, "light") && (!printMode || ui.showLinks)) {
       /* Пунктир «что чем управляется» нужен, ПОКА НЕТ ТРАСС: по нему видно, что клавиша уже
          назначена. Когда трассы построены, тот же путь показывает настоящий кабель, а веер
          пунктиров от каждого выключателя ко всем его светильникам только забивал план

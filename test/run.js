@@ -12857,6 +12857,26 @@ test("фото: deleteProject чистит кэш фото своего прое
     ok(G.newProblems(before,G.geomProblems(p)).length);
   });
 
+  test("печать: части щита сохраняют ветви и все нагрузки по одному разу", () => {
+    const {EP: ep} = loadPlan(), ex = ep.Plan.Export;
+    const tree = {id:"in",children:[{id:"A",children:[1,2,3].map(id=>({id,children:[]}))},{id:"B",children:[{id:4}]}]};
+    const parts = ex.schemeParts(tree,2);
+    eq(parts.length,2);
+    eq(parts.flatMap(t=>t.children.flatMap(n=>n.children.map(l=>l.id))).join(),"1,2,3,4");
+    eq(parts[1].children[0].id,"A");
+    eq(tree.children[0].children.length,3);
+  });
+  test("печать: предупреждение о скрытом слое и лист управления в полном профиле", () => {
+    const {EP: ep} = loadPlan(), ex=ep.Plan.Export,p=ep.Plan.Core.createProject("Печать");
+    p.elements.push({id:"s",type:"switch",layer:"light",params:{x:50,y:50}});
+    p.layers.find(l=>l.id==="light").visible=false;
+    ex.chooseProfile("full");
+    ok(ex.printWarnings(p).some(s=>s.includes("скрыто точек: 1")));
+    eq(ex.albumOutline(p).n.plan,2);
+    ex.chooseProfile("client");
+    eq(ex.albumOutline(p).n.plan,1);
+  });
+
   console.log("\n" + "=".repeat(48));
   if (failed) { console.log("ТЕСТЫ: " + passed + " ok, " + failed + " ОШИБОК\n"); fails.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }
   console.log("ТЕСТЫ: все " + passed + " прошли ✓"); process.exit(0);
