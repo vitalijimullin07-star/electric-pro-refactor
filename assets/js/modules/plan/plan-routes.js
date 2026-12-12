@@ -1935,6 +1935,21 @@
      без пути до щита) → актуально. Считается дёшево: подпись входов уже есть (routeInputSig),
      разрывы и конфликты — проход по трассам. */
   // Связность до щита ещё не гарантирует, что свет идёт от последнего звена.
+  // Авто живёт только в расчёте. При конкуренции за одну лампу не выбираем
+  // выключатель по порядку элементов проекта, показываем оба в проверках.
+  function autoLights(p) {
+    const owners = new Map(), conflicts = new Set();
+    for (const sw of p.elements || []) {
+      if (sw.type !== "switch" || !sw.circuitId || sw.chainNext || G().chainSw(sw) || G().allTargetIds(sw).length) continue;
+      const lamp = G().switchTarget(p, sw, 0);
+      if (!lamp) continue;
+      const first = owners.get(lamp.id);
+      if (first) { conflicts.add(first.id); conflicts.add(sw.id); }
+      else owners.set(lamp.id, sw);
+    }
+    for (const [id, sw] of owners) if (conflicts.has(sw.id)) owners.delete(id);
+    return { owners, conflicts };
+  }
   function controlIssues(p) {
     const byId = new Map((p.elements || []).map(e => [e.id, e]));
     const prev = new Map(), upstream = new Map(), bad = [];
@@ -1955,6 +1970,29 @@
         }
         if (cur !== id) bad.push(target);
       }
+    }
+    const { owners, conflicts } = autoLights(p);
+    bad.push(...conflicts);
+    // В обычной схеме проверяем первый выключатель по пути к щиту.
+    // При спуске в распайку обе ветки сходятся в этой же коробке.
+    function check(sw, target) {
+      if (!upstream.has(target) || G().isLv(byId.get(target))) return;
+      const parent = upstream.get(sw.id);
+      const root = byId.get(parent)?.type === "junction" ? parent : sw.id;
+      const seen = new Set();
+      let cur = target;
+      while (cur !== root && upstream.has(cur) && !seen.has(cur)) {
+        const el = byId.get(cur);
+        if (!el || el.type === "switch" || el.type === "junction") break;
+        seen.add(cur);
+        cur = upstream.get(cur);
+      }
+      if (cur !== root) bad.push(target);
+    }
+    owners.forEach((sw, target) => check(sw, target));
+    for (const sw of byId.values()) {
+      if (sw.type !== "switch" || sw.chainNext || prev.has(sw.id) || G().chainSw(sw)) continue;
+      for (const id of G().allTargetIds(sw)) if (byId.has(id)) check(sw, id);
     }
     return [...new Set(bad)];
   }
@@ -2237,6 +2275,7 @@
         if (!out.has(t.id)) out.set(t.id, sw);
       });
     });
+    autoLights(fp).owners.forEach((sw, id) => { if (!out.has(id)) out.set(id, sw); });
     (fp.elements || []).filter((e) => e.type === "zigbee" && e.kind === "mains").forEach((button) => {
       const relays = G().zigbeeRelays(p, button);
       if (relays.length === 1 && localRelayHop(p, button, relays[0])) out.set(button.id, relays[0]);
@@ -2968,6 +3007,9 @@
         const s = down.shift();
         if (s.type !== "switch" && !isFeeder(p, s)) continue;
         G().allTargetIds(s).forEach((tid) => put(byId.get(tid)));
+        if (s.type === "switch" && !G().allTargetIds(s).length) {
+          feed.forEach((owner, tid) => { if (owner.id === s.id) put(byId.get(tid)); });
+        }
         const nx = s.chainNext ? byId.get(s.chainNext) : null;
         if (nx && !out.has(nx.id)) { put(nx); down.push(nx); }
       }
