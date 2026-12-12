@@ -610,3 +610,4 @@
 ## Сохранить параметры приборов и стен в независимой копии комнаты (12.12.2026)
 - Codex, ветка codex/plan-copy-device-specs, база main 0c050e78a454db42ef57506d3483d5b4fbb2ed1f.
 - Область — plan-rooms.js, test/run.js, COLLABORATION.md.
+- Итог, PR #339. node test/run.js — 782 из 782. Добавлена проверка независимости свойств и ID копии.
