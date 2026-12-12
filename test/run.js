@@ -12837,6 +12837,16 @@ test("фото: deleteProject чистит кэш фото своего прое
     }
   });
 
+  test("точка: смена угла на обратной стене учитывает внутреннюю грань", () => {
+    const p = M.newProject("x"), room = M.newRoom(G.rectPoints(0,0,400,300), "R");
+    p.rooms.push(room);
+    const e = {wallId:room.id+":2",offset:260};
+    const [a,b] = G.mountOrigins(p,e);
+    eq(a.arrow, "→"); eq(b.arrow, "←");
+    eq((e.offset-b.at)*b.sign, G.mountDimensions(p,e)[0].cm);
+    eq(a.at + (e.offset-a.at)*a.sign, 260);
+    eq(G.mountOrigins(p,{wallId:"missing",offset:80}),null);
+  });
   test("печать: ближайшие грани справа и снизу, угол вдоль стены", () => {
     const p = M.newProject("x"), room = M.newRoom(G.rectPoints(0,0,400,300), "R");
     p.rooms.push(room);

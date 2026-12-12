@@ -591,6 +591,17 @@ body[data-visual-mode="day"] .ep-plan-room.is-sel { fill: rgba(2, 132, 199, .17)
   border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05);
   color: var(--text, #e8eef7); font: 600 12.5px system-ui; cursor: pointer; text-align: left;
 }
+.ep-plan-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ep-plan-tools .ep-plan-pbtn { flex-direction: column; justify-content: center; padding: 5px 3px; gap: 3px; text-align: center; }
+@media (max-width: 380px) { .ep-plan-tools .ep-plan-pbtn { font-size: 11.5px; } }
+.ep-plan-pbtn .ep-plan-symprev { width: 28px; height: 28px; }
+.ep-plan-tools [data-pe-stars] { padding: 4px; border-radius: 11px; overflow-wrap: anywhere; }
+.ep-plan-key { display: grid; gap: 6px; font: 500 13px system-ui; }
+.ep-plan-key-actions, .ep-plan-key-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px; }
+.ep-plan-key-grid { grid-template-columns: repeat(auto-fill,minmax(48px,1fr)); }
+.ep-plan-key .ep-plan-chip { min-height: 40px; padding: 5px 2px; overflow-wrap: anywhere; }
+#ep-pe-origin { color: inherit; background: transparent; padding: 6px; border: 1px solid currentColor; border-radius: 8px; }
+#ep-pe-origin option { color: CanvasText; background: Canvas; }
 .ep-plan-pbtn.on { background: var(--accent, #38bdf8); border-color: transparent; color: #06121f; }
 /* длинные названия («Выключатель», «Кондиционер») не обрезались краем кнопки на
    узких экранах — разрешаем перенос внутри слова (найдено визуальным тестом) */
