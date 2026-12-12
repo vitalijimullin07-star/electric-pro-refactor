@@ -595,3 +595,4 @@
 ## Повторное использование комнаты с точками и групповая расстановка света (12.12.2026)
 - Codex, ветка codex/plan-room-presets, база main 37ee14588d5779c72e7f736bb1af4631c2f569e0.
 - Область — plan-rooms.js, plan-geometry.js, test/run.js, pages/guide.html, COLLABORATION.md.
+- Итог, PR #336. node test/run.js — 779 из 779. Chromium, точки 13 → 19 → 34 → 19 → 13, комнаты 2 → 3 → 2. ✓ Гайд обновлён.
