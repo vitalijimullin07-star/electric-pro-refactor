@@ -12919,6 +12919,24 @@ test("фото: deleteProject чистит кэш фото своего прое
     P.elements.pop(); G.setKeyTargets(sw,0,["a"]);
     eq(G.lightSuggestions(P).length,0);
   });
+  test("копия комнаты: мощность, фазы, откос и независимые настройки стены", () => {
+    const { P,w } = install(), room = P.rooms[0];
+    room.wallTh = {0:17}; room.wallMat = ["кирпич"];
+    const op = M.newOpening("window",w(0),100,140);
+    P.openings.push(op);
+    const socket = M.newElement("socket",w(0),100,30,"power");
+    socket.reveal = {openingId:op.id,side:"a"};
+    const device = M.newElement("output3",w(1),100,30,"power");
+    Object.assign(device,{watt:6500,phases:3,threeKind:"socket",photos:["x"],status:"mounted"});
+    P.elements.push(socket,device);
+    const copy = EP.Plan.Rooms.duplicateRoom(room,true);
+    const [out,dev] = G.elementsInRoom(P,copy.id);
+    eq(out.reveal.openingId,P.openings[1].id); ok(out.reveal.openingId !== op.id);
+    eq(dev.watt,6500); eq(dev.phases,3); eq(dev.threeKind,"socket");
+    eq(dev.photos.length,0); eq(dev.status,"planned");
+    eq(copy.wallTh[0],17); copy.wallTh[0]=10; eq(room.wallTh[0],17);
+    eq(copy.wallMat[0],"кирпич"); ok(copy.wallMat !== room.wallMat);
+  });
   test("комнаты: общая стена разрешена, наложение и выход группы запрещены", () => {
     const p = M.newProject("x"), a=M.newRoom(G.rectPoints(0,0,400,300),"А");
     const b=M.newRoom(G.rectPoints(400,0,400,300),"Б");
