@@ -600,3 +600,4 @@
 ## Один лист текущего этажа и сворачиваемая подготовка PDF (12.12.2026)
 - Codex, ветка codex/plan-fast-pdf, база main e652429e829ba45bec73c2a39506f50fa9946115.
 - Область — plan-export.js, assets/css/plan.css, test/run.js, pages/guide.html, COLLABORATION.md.
+- Итог, PR #337. node test/run.js — 780 из 780. Chromium, PDF 1 и 11 страниц, поиск сохранился, отмена сработала. ✓ Гайд обновлён.
