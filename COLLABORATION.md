@@ -590,3 +590,4 @@
 ## Ускорить выбор, привязку точек и настройку клавиш (12.12.2026)
 - Codex, ветка codex/plan-point-editor, база main d849d03b89026f192665540acf053809c2484bc5.
 - Область — plan-elements.js, plan-geometry.js, assets/css/plan.css, test/run.js, pages/guide.html, COLLABORATION.md.
+- Итог, PR #335. node test/run.js — 778 из 778. Chromium 360, 390, 430 и 1440 px, 41 кнопка без переполнения. Проверены 4+3 и отсчёт 135/255 см. ✓ Гайд обновлён.
