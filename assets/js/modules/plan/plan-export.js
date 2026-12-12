@@ -176,7 +176,7 @@
     }
     return pages;
   }
-  function printWarnings(p) {
+  function printWarnings(p, singlePlan = false) {
     const hidden = new Set((p.layers || []).filter(l => l.visible === false).map(l => l.id));
     const excluded = allLayers ? [] : (p.elements || []).filter(e => hidden.has(e.layer));
     const warnings = [];
@@ -184,7 +184,7 @@
       const layers = [...new Set(excluded.map(e => layerName(p,e.layer)))];
       warnings.push("На общем плане и листах комнат скрыто точек: " + excluded.length + " (" + layers.join(", ") + ").");
     }
-    if (perRoom) {
+    if (perRoom && !singlePlan) {
       const missing = (p.elements || []).filter(e => !roomOfEl(p,e)).length;
       if (missing) warnings.push("Вне листов комнат: " + missing + ".");
     }
@@ -192,25 +192,39 @@
     if (p.routes?.length && route && !["none","ok"].includes(route.code)) warnings.push(route.text);
     return warnings;
   }
-  function canOutput(p) {
+  function canOutput(p, singlePlan = false) {
     if (EP.Plan.Routes?.routeStatus?.(p)?.code === "busy") { rooms().toast("Дождись завершения пересчёта трасс."); return false; }
-    const warnings = printWarnings(p);
+    const warnings = printWarnings(singlePlan ? G().floorScoped(p) : p, singlePlan);
     return !warnings.length || window.confirm(warnings.join("\n") + "\nПродолжить с текущими данными?");
   }
-  async function downloadPdf() {
-    if (pdfJob) { rooms().toast("PDF уже формируется."); return; }
+  async function downloadPdf(singlePlan = false) {
+    if (pdfJob) { rooms().flash("PDF уже формируется."); return; }
     const p = core().project;
-    if (!p || !(p.rooms || []).length || (!sections().size && !pdfLegend && !perRoom)) { rooms().toast("Выбери проект и разделы PDF."); return; }
-    if (!canOutput(p)) return;
+    if (!p || !(p.rooms || []).length || (!singlePlan && !sections().size && !pdfLegend && !perRoom)) { rooms().toast("Выбери проект и разделы PDF."); return; }
+    if (singlePlan && !G().floorScoped(p).rooms.length) { rooms().flash("На этом этаже нет комнат."); return; }
+    if (!canOutput(p, singlePlan)) return;
     const job = new AbortController(); pdfJob = job;
-    const status = (message) => rooms().openSheet(`<div class="ep-plan-srow" role="status">${esc(message)}</div><button type="button" class="ep-plan-tbtn ep-clickable" data-pxp-cancel>Отменить</button>`);
+    // Отдельная строка прогресса не перезаписывает открытую карточку или черновик.
+    const bar = document.createElement("div");
+    bar.className = "ep-plan-pdf-job";
+    bar.innerHTML = '<span role="status"></span><button type="button" class="ep-plan-chip ep-clickable" data-pxp-cancel>Отменить</button>';
+    const label = bar.querySelector("span");
+    const stop = bar.querySelector("button");
+    stop.onclick = () => { job.abort(); stop.disabled = true; label.textContent = "Отменяем PDF…"; };
+    document.body.appendChild(bar);
+    const status = message => { if (!job.signal.aborted) label.textContent = message; };
+    const finish = message => {
+      label.textContent = message;
+      stop.remove();
+      setTimeout(() => bar.remove(), 3500);
+    };
     try {
       status("Подготавливаем PDF…");
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      // Снимок не даст редактированию проекта во время подготовки изменить документ.
       const snapshot = JSON.parse(JSON.stringify(p)), size = Object.assign({}, pg()), grayscale = mono;
       await ensurePrintFont();
-      const html = sheetHtml(snapshot);
+      if (job.signal.aborted || core().project !== p) throw new DOMException("Отменено", "AbortError");
+      const html = sheetHtml(snapshot, singlePlan);
+      if (document.querySelector("[data-pxp-close]")) rooms().closeSheet();
       if (!pdfModule) pdfModule = new Promise((resolve, reject) => {
         const script = document.createElement("script");
         const source = document.querySelector('script[src*="plan-export.js"]');
@@ -221,14 +235,14 @@
       }).catch((e) => { pdfModule = null; throw e; });
       await pdfModule;
       const blob = await EP.Plan.PdfFile.create(html, size, { mono: grayscale, signal: job.signal, progress: (i, n) => status(`Формируем PDF: лист ${i} из ${n}…`) });
-      if (job.signal.aborted) return;
+      if (job.signal.aborted) throw new DOMException("Отменено", "AbortError");
       const name = (snapshot.name || "Проект квартиры").replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
       const url = URL.createObjectURL(blob), a = document.createElement("a");
       a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      rooms().toast("PDF сформирован и передан на сохранение.");
-    } catch (e) { rooms().toast(e.name === "AbortError" ? "Создание PDF отменено." : "PDF не сохранён: " + e.message); }
-    finally { pdfJob = null; if (document.querySelector("[data-pxp-cancel]")) rooms().closeSheet(); }
+      finish("PDF сформирован и передан на сохранение.");
+    } catch (e) { finish(e.name === "AbortError" ? "Создание PDF отменено." : "PDF не сохранён: " + e.message); }
+    finally { pdfJob = null; }
   }
 
   /* ---- РАЗДЕЛЫ АЛЬБОМА: что печатать ----
@@ -1682,8 +1696,11 @@
   // одноэтажный проект — один проход с активным этажом как есть (null = не трогаем)
   const floorsOf = (p) => ((p.floors || []).length > 1 ? (p.floors || []).slice() : [null]);
 
-  function sheetHtml(p) {
+  function sheetHtml(p, singlePlan = false) {
     p = pdfProject(p);
+    // Быстрый лист не меняет ни профиль, ни сохранённый набор разделов альбома.
+    const include = singlePlan ? id => id === "plan" : secOn;
+    const floors = singlePlan ? [(p.floors || []).find(f => f.id === p.activeFloorId) || p.floors?.[0] || null] : floorsOf(p);
     // ---- альбом: собираем ЛИСТЫ по порядку, потом нумеруем (штамп каждого листа знает
     // свой номер и общее число — «Лист N / Листов M», как в проектной документации) ----
     const pages = [];
@@ -1694,10 +1711,10 @@
     // меняется). Листы, общие для всего проекта (спецификация, линии и щит,
     // однолинейка), печатаются ОДИН раз: смета/линии/схема в модуле и так одни на проект.
     // Каждый раздел гейтится secOn() — набор выбирается чекбоксами в шторке 📄.
-    floorsOf(p).forEach((f) => withFloor(p, f && f.id, () => {
+    floors.forEach((f) => withFloor(p, f && f.id, () => {
       const suf = f ? " · " + f.name : "";
-      if (secOn("plan")) pages.push({ title: T.genplan + suf, body: `<div class="plan">${buildSvg(p)}</div>`, scale: lastPlanScale });
-      if (hasControl(p)) {
+      if (include("plan")) pages.push({ title: T.genplan + suf, body: `<div class="plan">${buildSvg(p)}</div>`, scale: lastPlanScale });
+      if (!singlePlan && hasControl(p)) {
         const floor = G().floorScoped(p);
         const ids = new Set();
         for (const e of floor.elements) if (e.type === "switch") {
@@ -1708,35 +1725,35 @@
           () => buildSvg(sub,{control:true,noLod:true,noWallLabels:true}));
         pages.push({title:"Управление светом · В — выключатель, К — клавиша" + suf, body:`<div class="plan">${svg}</div>`,scale:lastPlanScale});
       }
-      if (perRoom) {
+      if (!singlePlan && perRoom) {
         const floor = G().floorScoped(p);
         for (const room of floor.rooms || []) if (room.points?.length >= 3) {
           const svg = buildSvg(roomCopy(floor, room));
           pages.push({ title: "Монтажный план · " + room.name + suf, body: `<div class="plan">${svg}</div>`, scale: lastPlanScale });
         }
       }
-      if (secOn("dims")) buildTypePages(p).forEach((pg) => pages.push(Object.assign({}, pg, { title: pg.title + suf })));
-      if (secOn("traces")) buildLayerPages(p).forEach((pg) => pages.push(Object.assign({}, pg, { title: pg.title + suf })));
-      if (secOn("unfolds")) buildUnfolds(p).forEach((pg) => pages.push(Object.assign({}, pg, { title: pg.title + suf })));
+      if (include("dims")) buildTypePages(p).forEach((pg) => pages.push(Object.assign({}, pg, { title: pg.title + suf })));
+      if (include("traces")) buildLayerPages(p).forEach((pg) => pages.push(Object.assign({}, pg, { title: pg.title + suf })));
+      if (include("unfolds")) buildUnfolds(p).forEach((pg) => pages.push(Object.assign({}, pg, { title: pg.title + suf })));
     }));
     // три колонки листа независимы, но высота его задаётся САМОЙ ДЛИННОЙ из них —
     // поэтому разбиваем по ней (на доме с двумя десятками помещений экспликация
     // иначе уходила бы на основную надпись)
-    if (secOn("expl")) buildExplPages(p).forEach((pg) => pages.push(pg));
-    if (pdfLegend) buildLegendPages(p).forEach((pg) => pages.push(pg));
-    if (secOn("circuits")) buildCircuits(p).forEach((pg) => pages.push(pg));
-    if (secOn("loads")) buildLoads(p).forEach((pg) => pages.push(pg));
-    if (secOn("cablelog")) buildCableLog(p).forEach((pg) => pages.push(pg));
-    if (secOn("scheme")) buildScheme(p).forEach((pg) => pages.push(pg));
-    if (secOn("spec")) buildSpecPages(p).forEach((pg) => pages.push(pg));
+    if (include("expl")) buildExplPages(p).forEach((pg) => pages.push(pg));
+    if (!singlePlan && pdfLegend) buildLegendPages(p).forEach((pg) => pages.push(pg));
+    if (include("circuits")) buildCircuits(p).forEach((pg) => pages.push(pg));
+    if (include("loads")) buildLoads(p).forEach((pg) => pages.push(pg));
+    if (include("cablelog")) buildCableLog(p).forEach((pg) => pages.push(pg));
+    if (include("scheme")) buildScheme(p).forEach((pg) => pages.push(pg));
+    if (include("spec")) buildSpecPages(p).forEach((pg) => pages.push(pg));
     // без титульного листа нумерация начинается с первого содержательного листа —
     // «Лист N / Листов M» в штампе обязан сходиться с реальным числом листов альбома
-    const tp = secOn("title");
+    const tp = include("title");
     // «Общие данные» идут ВТОРЫМ листом и перечисляют в ведомости ВЕСЬ комплект,
     // включая себя — поэтому их количество считаем до сборки (genSheetCount сходится
     // к n, при котором ceil((остальные + n) / строк_на_лист) === n)
     const base = pages.length + (tp ? 1 : 0);
-    const genN = secOn("gen") ? genSheetCount(base) : 0;
+    const genN = include("gen") ? genSheetCount(base) : 0;
     const of = base + genN;
     const titles = [];
     if (tp) titles.push({ title: T.titleSheet });
@@ -2129,6 +2146,7 @@
     const pct = Math.round(pdfScale * 100);
     const out = albumOutline(p);
     rooms().openSheet(`<div class="ep-plan-srow"><b>📄 Сохранить PDF</b><span class="ep-plan-flex"></span><button type="button" class="ep-plan-mini ep-clickable" data-sheet-fs aria-label="Во весь экран">⛶</button><button type="button" class="ep-plan-mini ep-clickable" data-pxp-close>✕</button></div>
+      <button type="button" class="ep-plan-tbtn ep-clickable" data-pxp-single>Скачать план этажа · 1 лист ${pdfFormat}</button>
       ${albumControls(p, out)}
       <div class="ep-plan-srow"><b>Что печатать</b><span class="ep-plan-flex"></span>
         <button type="button" class="ep-plan-mini ep-clickable" data-pxp-secall="1">Все</button>
@@ -2173,7 +2191,10 @@
 
   document.addEventListener("click", (e) => {
     if (!rooms() || !rooms().isActive()) return;
-    if (e.target.closest("[data-plan-pdf]")) return sheetPdfScale();
+    if (e.target.closest("[data-plan-pdf]")) {
+      if (pdfJob) { rooms().flash("Дождись сохранения PDF или отмени его."); return; }
+      return sheetPdfScale();
+    }
     if (e.target.closest("[data-album-clear]")) { logo = ""; sheetPdfScale(); return; }
     if (e.target.closest("[data-album-view]")) { showAlbum(core().project); return; }
     if (e.target.closest("[data-album-auto]")) { autoPaper(core().project); return; }
@@ -2181,7 +2202,7 @@
       savePositions(core().project);
       document.querySelector("[data-album-saved]").textContent = "Позиции сохранены"; return;
     }
-    if (e.target.closest("[data-pxp-cancel]")) { if (pdfJob) pdfJob.abort(); return; }
+    if (e.target.closest("[data-pxp-single]")) { downloadPdf(true); return; }
     if (e.target.closest("[data-pxp-download]")) { downloadPdf(); return; }
     if (e.target.closest("[data-pxp-legend]")) { pdfLegend = !pdfLegend; sheetPdfScale(); return; }
     if (e.target.closest("[data-pxp-close]")) { rooms().closeSheet(); return; }

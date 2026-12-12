@@ -596,3 +596,8 @@
 - Codex, ветка codex/plan-room-presets, база main 37ee14588d5779c72e7f736bb1af4631c2f569e0.
 - Область — plan-rooms.js, plan-geometry.js, test/run.js, pages/guide.html, COLLABORATION.md.
 - Итог, PR #336. node test/run.js — 779 из 779. Chromium, точки 13 → 19 → 34 → 19 → 13, комнаты 2 → 3 → 2. ✓ Гайд обновлён.
+
+## Один лист текущего этажа и сворачиваемая подготовка PDF (12.12.2026)
+- Codex, ветка codex/plan-fast-pdf, база main e652429e829ba45bec73c2a39506f50fa9946115.
+- Область — plan-export.js, assets/css/plan.css, test/run.js, pages/guide.html, COLLABORATION.md.
+- Итог, PR #337. node test/run.js — 780 из 780. Chromium, PDF 1 и 11 страниц, поиск сохранился, отмена сработала. ✓ Гайд обновлён.
