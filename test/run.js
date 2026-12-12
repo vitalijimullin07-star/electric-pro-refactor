@@ -12871,6 +12871,28 @@ test("фото: deleteProject чистит кэш фото своего прое
     eq(G.switchGroup(p,b).length,2);
   });
 
+  test("комната: сетка без повторов и независимая копия с группами света", () => {
+    const { P } = install(), room = P.rooms[0], rm = EP.Plan.Rooms;
+    const before = P.elements.length;
+    ok(!rm.placeLightGrid(room,2,1.2));
+    ok(rm.placeLightGrid(room,2,3));
+    eq(P.elements.length,before+6);
+    ok(!rm.placeLightGrid(room,2,3));
+    const lamps = P.elements.slice(-6);
+    const sw = M.newElement("switch",room.id+":0",60,90,"light");
+    sw.keys = 2; sw.circuitId = "old";
+    G.setKeyTargets(sw,0,[lamps[0].id,lamps[1].id]);
+    G.setKeyTargets(sw,1,[lamps[2].id,"external"]);
+    P.elements.push(sw);
+    P.openings.push(M.newOpening("door",room.id+":0",90,80));
+    const copy = rm.duplicateRoom(room,true), points = G.elementsInRoom(P,copy.id);
+    ok(!G.roomsOverlap(room,copy)); eq(points.length,7);
+    const next = points.find(e=>e.type==="switch");
+    eq(next.circuitId,null); eq(G.allTargetIds(next).length,3);
+    ok(G.allTargetIds(next).every(id=>points.some(e=>e.id===id)));
+    eq(P.openings.at(-1).wallId,copy.id+":0");
+    eq(G.allTargetIds(sw).length,4);
+  });
   test("комнаты: общая стена разрешена, наложение и выход группы запрещены", () => {
     const p = M.newProject("x"), a=M.newRoom(G.rectPoints(0,0,400,300),"А");
     const b=M.newRoom(G.rectPoints(400,0,400,300),"Б");

@@ -1580,6 +1580,25 @@
   // занятое другими проёмами этой физической стены): offset или null, если места нет нигде.
   // Берётся промежуток, ближайший к желаемому центру. excludeId — сам этот проём.
   // Сдвиг набора без частичного применения. Для стены dx — вдоль её оси.
+  // Центры равных ячеек чистового прямоугольника. Вся группа либо помещается,
+  // либо остаётся только предложением — частичную сетку без согласия не ставим.
+  G.lightGrid = (p, room, rows, cols) => {
+    if (!room || !G.isRect(room) || ![rows,cols].every(n => Number.isInteger(n) && n >= 1 && n <= 10)) return null;
+    const ring = G.roomBand(p,room)?.inner;
+    const box = ring && G.bbox(ring);
+    if (!box || box.w / cols < 10 || box.h / rows < 10) return null;
+    const points = [], floor = e => G.sameFloor(p,room,e);
+    const obstacles = (p.voids || []).filter(floor).map(G.voidRect);
+    const occupied = p.elements.filter(floor).map(e => G.elemPoint(p,e)).filter(Boolean);
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const q = { x: Math.round(box.x + (x + .5) * box.w / cols), y: Math.round(box.y + (y + .5) * box.h / rows) };
+      if (!G.pointInPolygon(q,ring) || occupied.some(e => G.dist(e,q) < 5) ||
+          obstacles.some(r => q.x >= r.x1 && q.x <= r.x2 && q.y >= r.y1 && q.y <= r.y2)) return null;
+      points.push(q);
+    }
+    return points;
+  };
+
   G.shiftPoints = (p, points, dx, dy) => {
     if (!points.length || !Number.isFinite(dx) || !Number.isFinite(dy)) return null;
     const first = points[0], w = first.wallId && G.wallById(p,first.wallId);
