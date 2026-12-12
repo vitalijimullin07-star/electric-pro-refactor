@@ -3080,6 +3080,9 @@
     const copy = c.model.newRoom([], room.name + " (копия)");
     copy.floorId = room.floorId;
     copy.material = room.material;
+    for (const key of ["wallTh","wallMat","wallDimOff"]) {
+      if (room[key]) copy[key] = JSON.parse(JSON.stringify(room[key]));
+    }
     copy.height = room.height;
     copy.zones = (room.zones || []).slice();
     const others = p.rooms.filter(r => G().sameFloor(p,room,r));
@@ -3095,6 +3098,12 @@
       const source = G().elementsInRoom(p,room.id).filter(e => e.type !== "relay" && e.type !== "riser");
       const ids = new Map(source.map(e => [e.id,c.uid("el")]));
       const wall = id => id && id.replace(room.id + ":", copy.id + ":");
+      const openingIds = new Map();
+      for (const op of p.openings) if (String(op.wallId).startsWith(room.id + ":")) {
+        const id = c.uid("op");
+        openingIds.set(op.id,id);
+        openings.push({ ...op, id, wallId: wall(op.wallId), floorId: copy.floorId });
+      }
       for (const e of source) {
         const item = c.model.newElement(e.type,wall(e.wallId),e.offset,e.height,e.layer);
         item.id = ids.get(e.id);
@@ -3102,16 +3111,19 @@
         item.params = JSON.parse(JSON.stringify(e.params || {}));
         if (!e.wallId) { item.params.x += dx; item.params.y += dy; }
         if (e.type === "zigbee") delete item.params.number;
-        for (const key of ["kind","keys","swKind","entryPost"]) if (e[key] != null) item[key] = e[key];
+        // Только свойства устройства. Статус монтажа, фотографии и линия остаются у оригинала.
+        for (const key of ["kind","keys","swKind","entryPost","blockVert","watt","phases","threeKind","led","wire","feed","data"]) {
+          if (e[key] != null) item[key] = e[key];
+        }
+        if (e.reveal && openingIds.has(e.reveal.openingId)) {
+          item.reveal = { openingId: openingIds.get(e.reveal.openingId), side: e.reveal.side };
+        }
         item.chainNext = ids.get(e.chainNext) || null;
         for (let k=0; k<Math.max(e.keys || 1,(e.targetIds || []).length); k++) {
           const targets = G().targetIdsOf(e,k).map(t => ids.get(t)).filter(Boolean);
           if (targets.length) G().setKeyTargets(item,k,targets);
         }
         elements.push(item);
-      }
-      for (const op of p.openings) if (String(op.wallId).startsWith(room.id + ":")) {
-        openings.push({ ...op, id: c.uid("op"), wallId: wall(op.wallId), floorId: copy.floorId });
       }
     }
     c.commit();

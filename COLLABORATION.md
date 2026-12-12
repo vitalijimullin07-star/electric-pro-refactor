@@ -606,3 +606,7 @@
 - Codex, ветка codex/plan-guided-steps, база main 620abec2a3e50a4305ac36bf285084a640060554.
 - Область — plan-mount.js, plan-autoproject.js, plan-geometry.js, assets/css/plan.css, test/run.js, pages/guide.html, COLLABORATION.md.
 - Итог, PR #338. node test/run.js — 781 из 781. Chromium 390 px, в том числе с замедлением CPU ×4. Связи 4+1 и С5 → В2 подтверждены. ✓ Гайд обновлён.
+
+## Сохранить параметры приборов и стен в независимой копии комнаты (12.12.2026)
+- Codex, ветка codex/plan-copy-device-specs, база main 0c050e78a454db42ef57506d3483d5b4fbb2ed1f.
+- Область — plan-rooms.js, test/run.js, COLLABORATION.md.
