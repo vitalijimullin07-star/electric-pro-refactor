@@ -601,3 +601,8 @@
 - Codex, ветка codex/plan-fast-pdf, база main e652429e829ba45bec73c2a39506f50fa9946115.
 - Область — plan-export.js, assets/css/plan.css, test/run.js, pages/guide.html, COLLABORATION.md.
 - Итог, PR #337. node test/run.js — 780 из 780. Chromium, PDF 1 и 11 страниц, поиск сохранился, отмена сработала. ✓ Гайд обновлён.
+
+## Пошаговое создание квартиры и подтверждение групп света (12.12.2026)
+- Codex, ветка codex/plan-guided-steps, база main 620abec2a3e50a4305ac36bf285084a640060554.
+- Область — plan-mount.js, plan-autoproject.js, plan-geometry.js, assets/css/plan.css, test/run.js, pages/guide.html, COLLABORATION.md.
+- Итог, PR #338. node test/run.js — 781 из 781. Chromium 390 px, в том числе с замедлением CPU ×4. Связи 4+1 и С5 → В2 подтверждены. ✓ Гайд обновлён.

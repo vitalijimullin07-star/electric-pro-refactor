@@ -12907,6 +12907,18 @@ test("фото: deleteProject чистит кэш фото своего прое
     eq(P.openings.at(-1).wallId,copy.id+":0");
     eq(G.allTargetIds(sw).length,4);
   });
+  test("шаги: группа только для одиночной клавиши и свободных ламп той же линии", () => {
+    const { P,w } = install(), sw = M.newElement("switch",w(0),100,90,"light");
+    sw.circuitId = "q";
+    P.elements.push(sw,...["a","b","c"].map((id,i)=>({id,type:"light",params:{x:50+i*50,y:80},circuitId:i===2?"other":"q"})));
+    eq(G.lightSuggestions(P)[0].targets.map(t=>t.id).join(),"a,b");
+    sw.keys = 2; eq(G.lightSuggestions(P).length,0);
+    sw.keys = 1; sw.swKind = "pass"; eq(G.lightSuggestions(P).length,0);
+    sw.swKind = "normal"; P.elements.push({...sw,id:"other"});
+    eq(G.lightSuggestions(P).length,0);
+    P.elements.pop(); G.setKeyTargets(sw,0,["a"]);
+    eq(G.lightSuggestions(P).length,0);
+  });
   test("комнаты: общая стена разрешена, наложение и выход группы запрещены", () => {
     const p = M.newProject("x"), a=M.newRoom(G.rectPoints(0,0,400,300),"А");
     const b=M.newRoom(G.rectPoints(400,0,400,300),"Б");

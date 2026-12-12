@@ -175,6 +175,7 @@
       <div class="ep-plan-grouptabs" role="tablist">
         <button type="button" class="ep-plan-gtab ep-clickable" data-plan-group="build" aria-label="Планировка: стены, двери, окна">🏗 Планировка</button>
         <button type="button" class="ep-plan-gtab ep-clickable" data-plan-group="elec" aria-label="Электрика: точки, трассы, смета">⚡ Электрика</button>
+        <button type="button" class="ep-plan-gtab ep-clickable" data-plan-steps aria-label="Шаги создания проекта">Шаги</button>
       </div>
       <div class="ep-plan-toolbar ep-plan-modes">
         <button type="button" class="ep-plan-tbtn on ep-clickable" data-plan-mode="view" aria-label="Просмотр и выбор" aria-pressed="true">☝</button>
@@ -786,6 +787,57 @@
     m.style.left = "auto";
     m.hidden = false;
   }
+  function projectSteps() {
+    const p = core().project, P = EP.Plan;
+    if (!p) return;
+    leaveMode();
+    const f = P.Geometry.floorScoped(p);
+    const route = P.Routes.routeStatus(p);
+    const switches = f.elements.filter(e => e.type === "switch");
+    const auto = switches.filter(e => !e.chainNext && !P.Geometry.allTargetIds(e).length);
+    const steps = [
+      ["room","Планировка", "Комнат на этаже: " + f.rooms.length],
+      ["points","Точки и щит", f.elements.length + " точек · щитов: " + f.panels.length],
+      ["lines","Сформировать линии","Линий в проекте: " + p.circuits.length],
+      ["light","Проверить свет","Без ручных целей: " + auto.length],
+      ["routes","Магистраль и трассы",route.text || "Открыть построение"],
+      ["checks","Проверки","Найти замечания"],
+      ["pdf","Скачать PDF","Один лист или альбом"]
+    ];
+    P.Rooms.openSheet(`<div class="ep-plan-srow"><b>Шаги проекта</b><span class="ep-plan-flex"></span>
+      <button type="button" class="ep-plan-mini ep-clickable" data-step-close aria-label="Закрыть">✕</button></div>
+      ${steps.map(([key,title,detail],i) => `<button type="button" class="ep-plan-step ep-plan-chip ep-clickable" data-project-step="${key}">
+        <b>${i+1}. ${title}</b><span>${esc(detail)}</span></button>`).join("")}`);
+  }
+  const proposalKey = groups => JSON.stringify(groups.map(({sw,targets}) => [sw.id,sw.circuitId,...targets.map(t => t.id)]));
+  function reviewLight(created) {
+    const P = EP.Plan, p = core().project, g = P.Geometry;
+    const floor = g.floorScoped(p), tags = P.Export.numbered(p);
+    const suggestions = g.lightSuggestions(p);
+    const byId = new Map(suggestions.map(group => [group.sw.id,group]));
+    const lines = floor.elements.filter(e => e.type === "switch").map(sw => {
+      const group = byId.get(sw.id);
+      const room = group?.room || floor.rooms.find(r => sw.wallId?.startsWith(r.id + ":"));
+      const target = id => tags.get(id) || P.Elements.TYPES[p.elements.find(e => e.id === id)?.type]?.name || "?";
+      const keys = Array.from({length:sw.keys || 1}, (_,k) => {
+        const ids = g.targetIdsOf(sw,k);
+        const auto = !ids.length && g.switchTarget(p,sw,k);
+        return "К" + (k+1) + " → " + (ids.length ? ids.map(target).join(", ") : auto ? "авто " + target(auto.id) : "не назначено");
+      });
+      const now = sw.chainNext ? "Далее → " + target(sw.chainNext) : keys.join(" · ");
+      return `<button type="button" class="ep-plan-chip ep-plan-step ep-clickable" data-step-switch="${esc(sw.id)}">
+        <b>${esc(room?.name || "Этаж")} · ${esc(tags.get(sw.id))}</b><span>${esc(now)}</span>
+        ${group ? `<strong>Предложение → ${esc(group.targets.map(e => target(e.id)).join(", "))}</strong>` : ""}</button>`;
+    });
+    const offer = !floor.guides.some(gd => gd.points?.length >= 2) && !floor.routes.length && floor.panels.length;
+    P.Rooms.openSheet(`<div class="ep-plan-srow"><b>Свет на этаже</b>${created != null ? " · создано линий: " + created : ""}
+      <span class="ep-plan-flex"></span><button type="button" class="ep-plan-chip ep-clickable" data-plan-steps>Шаги</button></div>
+      <div class="ep-plan-modehint">${lines.length ? "Открой выключатель для настройки клавиш. Подтверждение назначит только предложенные группы." : "На этаже нет отдельных выключателей."}</div>
+      ${lines.join("")}
+      ${suggestions.length && !lockedNow() ? `<button type="button" class="ep-plan-tbtn is-primary ep-clickable" data-step-accept="${esc(proposalKey(suggestions))}">Назначить группы (${suggestions.length})</button>` : ""}
+      <button type="button" class="ep-plan-tbtn ep-clickable" ${offer && !lockedNow() ? "data-prt-suggest>Предложить магистраль" : "data-plan-routes>Открыть трассы"}</button>`);
+  }
+
   document.addEventListener("click", (e) => {
     const r = root(); if (!r || !V.active) return;
     const t = e.target; let el;
@@ -799,6 +851,40 @@
     // при этом срабатывает ниже как обычно)
     if (!t.closest("[data-plan-topx]")) closeTopX();
     if (t.closest("[data-plan-topx]")) return toggleTopX();
+    if (t.closest("[data-plan-steps]")) return projectSteps();
+    if (t.closest("[data-step-close]")) return EP.Plan.Rooms.closeSheet();
+    if ((el = t.closest("[data-project-step]"))) {
+      const key = el.dataset.projectStep;
+      if (key === "room" || key === "points") {
+        setToolGroup(r, key === "room" ? "build" : "elec");
+        return EP.Plan.Rooms.setMode(key === "points" ? "elem" : "rect");
+      }
+      if (key === "light") return reviewLight();
+      if (key === "lines" && lockedNow()) return EP.Plan.Rooms.flash("Для формирования линий отключи режим просмотра.");
+      const action = {lines:"autoproj",routes:"routes",checks:"checks",pdf:"pdf"}[key];
+      if (action) r.querySelector("[data-plan-" + action + "]")?.click();
+      return;
+    }
+    if ((el = t.closest("[data-step-switch]"))) {
+      const sw = core().project.elements.find(e => e.id === el.dataset.stepSwitch);
+      if (sw) EP.Plan.Elements.openEditor(sw);
+      return;
+    }
+    if (t.closest("[data-step-accept]")) {
+      if (lockedNow()) return;
+      const c = core(), g = EP.Plan.Geometry, groups = g.lightSuggestions(c.project);
+      if (t.closest("[data-step-accept]").getAttribute("data-step-accept") !== proposalKey(groups)) {
+        reviewLight();
+        return EP.Plan.Rooms.flash("Проект изменился. Проверь обновлённые предложения.");
+      }
+      if (groups.length) {
+        c.commit();
+        groups.forEach(({sw,targets}) => g.setKeyTargets(sw,0,targets.map(e => e.id)));
+        c.persist("elem-target");
+        EP.Plan.Rooms.renderScene();
+      }
+      return reviewLight();
+    }
     if ((el = t.closest("[data-plan-group]"))) return setToolGroup(r, el.getAttribute("data-plan-group"));
     if ((el = t.closest("[data-plan-rt]"))) return pickNewRoute(r, el.getAttribute("data-plan-rt"));
     if ((el = t.closest("[data-plan-mt]"))) return pickNewMount(r, el.getAttribute("data-plan-mt"));
@@ -1077,5 +1163,5 @@
   // fitToProject экспортируется ради модулей, которые ВСТАВЛЯЮТ геометрию правее уже
   // нарисованного (шаблоны, общая база контуров) — без «вписать» вставленное ложится за
   // краем экрана, и пользователю кажется, что ничего не произошло.
-  EP.Plan.Mount = { mount, T, ctrlsOn: () => V.ctrlsOn, fitToProject };
+  EP.Plan.Mount = { mount, reviewLight, T, ctrlsOn: () => V.ctrlsOn, fitToProject };
 })();
