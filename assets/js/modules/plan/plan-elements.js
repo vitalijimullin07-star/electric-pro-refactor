@@ -185,11 +185,20 @@
   }
 
   // ---------- палитра / размещение ----------
-  function onModeEnter() { sheetPalette(); }
+  function onModeEnter() { pickingFavorites = false; sheetPalette(); }
   // keep=true — это ПЕРЕрисовка (счётчик «Смонтировано» после установки точки / выбор
   // типа): если пользователь свернул палитру кнопкой в правом нижнем углу, она
   // остаётся свёрнутой и не выпрыгивает обратно поверх холста (см. openSheet в
   // plan-rooms.js). Вход в режим 🔌 (onModeEnter) — наоборот, всегда развёрнута.
+  // Предпочтения на время сеанса, без записи в данные проекта.
+  const quickTypes = ["socket", "switch", "light", "block", "panel"];
+  const favoriteTypes = new Set();
+  let recentTypes = [], pickingFavorites = false;
+  function paletteButton(k) {
+    const active = pickingFavorites ? favoriteTypes.has(k) : !S.pool && S.selType === k;
+    return `<button type="button" class="ep-plan-pbtn ep-clickable ${active ? "on" : ""}" data-pe-type="${k}" aria-pressed="${active}">
+      ${symPreview(k)}<span>${favoriteTypes.has(k) && !pickingFavorites ? "★ " : ""}${esc(TYPES[k].name)}</span></button>`;
+  }
   function sheetPalette(keep) {
     const p = core().project;
     const total = p.elements.filter((e) => e.status !== "existing").length;
@@ -197,13 +206,26 @@
     const pct = total ? Math.round((done / total) * 100) : 0;
     rooms().openSheet(`<div class="ep-plan-srow"><b>${T.palette}</b><span class="ep-plan-flex"></span>
         <span>${T.progress}: <b>${done}/${total}</b> · ${pct}%</span></div>
-      <div class="ep-plan-modehint">${esc(T.paletteHint)}</div>
+      <div class="ep-plan-palette ep-plan-tools">
+        ${quickTypes.map(paletteButton).join("")}
+        <button type="button" class="ep-plan-chip ep-clickable" data-pe-stars>${pickingFavorites ? "✓ Готово" : "★ Избранное"}</button>
+      </div>
+      ${pickingFavorites ? '<div class="ep-plan-modehint">Отметь любимые инструменты на этот сеанс и нажми «Готово».</div>' :
+        [["★", [...favoriteTypes]], ["Недавние", recentTypes]].map(([label, types]) => types.length ?
+          `<div class="ep-plan-srow">${label} ${types.map(k => `<button type="button" class="ep-plan-chip ep-clickable" data-pe-type="${k}">${esc(TYPES[k].name)}</button>`).join("")}</div>` : "").join("")}
+      <div class="ep-plan-srow"><input type="text" data-pe-search placeholder="Найти инструмент" aria-label="Найти инструмент"></div>
       ${poolSectionHtml()}
       ${myBlocksHtml()}
-      <div class="ep-plan-palette">${PALETTE_TYPES.map((k) => `
-        <button type="button" class="ep-plan-pbtn ep-clickable ${!S.pool && S.selType === k ? "on" : ""}" data-pe-type="${k}">
-          ${symPreview(k)}${esc(TYPES[k].name)}</button>`).join("")}
-      </div>`, { keepCollapsed: !!keep });
+      <div class="ep-plan-palette ep-plan-tools" data-pe-catalog>${PALETTE_TYPES.filter(k => !quickTypes.includes(k)).map(paletteButton).join("")}</div>
+      <div class="ep-plan-modehint" data-pe-empty hidden>Ничего не найдено</div>
+      <div class="ep-plan-modehint">${esc(T.paletteHint)}</div>`, { keepCollapsed: !!keep });
+    const search = $("[data-pe-search]");
+    if (search) search.oninput = () => {
+      const term = search.value.toLowerCase().trim();
+      const list = PALETTE_TYPES.filter(k => term ? TYPES[k].name.toLowerCase().includes(term) : !quickTypes.includes(k));
+      $("[data-pe-catalog]").innerHTML = list.map(paletteButton).join("");
+      $("[data-pe-empty]").hidden = !!list.length;
+    };
   }
   // Превью символа в кнопке палитры: рисуем ТОТ ЖЕ прибор, что ляжет на план
   // (EP.Plan.Render.symbolPreviewSvg — общий источник геометрии с планом/развёрткой/PDF),
@@ -607,15 +629,22 @@
       if (cur && (cur !== el.id || editorOverlay)) RM.disarmEditorRoute();
       else if (cur === el.id) armed = RM.armEditorRoute(el.id);
     }
+    const origins = el.type !== "relay" && G().mountOrigins(p, el);
     const put = editorOverlay ? rooms().overlaySheet : rooms().openSheet;
     put(`<div class="ep-plan-srow" data-draft-scope="el:${esc(el.id)}"><b>${esc(t.name)}</b>
         ${el.wallId ? `<span>· ${isBeamEl ? "перегородка" : "стена " + esc(el.wallId.split(":")[1] * 1 + 1)} (${wallLen} см)</span>` : "· свободно"}
         <span class="ep-plan-flex"></span>${editorOverlay ? `<button type="button" class="ep-plan-mini ep-clickable" data-pe-ovclose aria-label="Закрыть редактор">✕</button>` : ""}</div>
+      ${el.type === "switch" ? switchKindRow(el) + switchKeysRow(el) + switchChainRow(el) + (el.chainNext ? "" : switchTargetRow(el)) : ""}
       <div class="ep-plan-srow ep-plan-s2">
-        ${el.wallId ? `<label>${T.offset}<input id="ep-pe-off" type="number" inputmode="numeric" min="0" max="${wallLen}" value="${Math.round(el.offset)}" ${el.type === "relay" && (el.params || {}).position !== "manual" ? "disabled" : ""} data-draft></label>` : ""}
+        ${origins ? `<label>От внутреннего угла, см
+          <select id="ep-pe-origin" data-draft aria-label="Сторона отсчёта">${origins.map((o,i) =>
+            `<option value="${i}" ${i === Number(el.offset - origins[0].at > origins[1].at - el.offset) ? "selected" : ""}>${o.arrow} от угла</option>`).join("")}</select>
+          <input type="number" id="ep-pe-distance" min="0" inputmode="decimal" step="any" aria-label="От угла, см">
+          <input type="hidden" id="ep-pe-off" value="${el.offset}" data-draft></label>`
+        : el.wallId ? `<label>${T.offset}<input id="ep-pe-off" type="number" inputmode="numeric" min="0" max="${wallLen}" value="${Math.round(el.offset)}" ${el.type === "relay" && (el.params || {}).position !== "manual" ? "disabled" : ""} data-draft></label>` : ""}
         <label>${T.height}<input id="ep-pe-h" type="number" inputmode="numeric" min="0" value="${Math.round(el.height)}" ${el.type === "relay" && (el.params || {}).position !== "manual" ? "disabled" : ""} data-draft></label>
       </div>
-      ${!editorOverlay && el.type !== "relay" && G().elemPoint(p,el) ? `<div class="ep-plan-srow"><button class="ep-plan-mini ep-clickable" type="button" data-pe-group-move>Переместить / группа</button> ${esc(G().mountDimensions(p,el).map(G().dimensionLabel).join(" "))} см</div>` : ""}
+      ${!editorOverlay && el.type !== "relay" && G().elemPoint(p,el) ? `<div class="ep-plan-srow"><button class="ep-plan-chip ep-clickable" type="button" data-pe-group-move>Переместить / группа</button> ${origins ? "" : esc(G().mountDimensions(p,el).map(d => G().dimensionLabel(d) + " см").join(" "))}</div>` : ""}
       ${isBeamEl ? `<div class="ep-plan-srow">${T.beamSide}
         <button type="button" class="ep-plan-chip ep-clickable" data-pe-beamside="1">${T.beamSideFlip}</button>
       </div>` : ""}
@@ -632,7 +661,6 @@
       ${ledRow(el)}
       ${wireRow(el)}
       ${zigbeeRow(el)}
-      ${el.type === "switch" ? switchKindRow(el) + switchKeysRow(el) + switchChainRow(el) + (el.chainNext ? "" : switchTargetRow(el)) : ""}
       ${t.targets ? switchTargetRow(el) : ""}
       ${t.feedChoice ? feedRow(el) : ""}
       ${el.type === "riser" ? riserRow(el) : ""}
@@ -648,6 +676,20 @@
       </div>
       <input id="ep-pe-file" type="file" accept="image/*" capture="environment" hidden>`);
     rooms().renderScene();
+    if (origins && $("#ep-pe-distance")) {
+      const side = $("#ep-pe-origin"), dist = $("#ep-pe-distance"), raw = $("#ep-pe-off");
+      const update = () => {
+        const o = origins[Number(side.value)];
+        dist.value = raw.value === "" ? "" : Math.round((Number(raw.value) - o.at) * o.sign * 100) / 100;
+      };
+      dist.max = String(Math.round((origins[1].at - origins[0].at) * 100) / 100);
+      side.onchange = update;
+      dist.oninput = () => {
+        const o = origins[Number(side.value)];
+        raw.value = dist.value === "" ? "" : String(o.at + o.sign * Number(dist.value));
+      };
+      update();
+    }
     // после ↶/↷ — перерисовать по новой модели (или закрыть, если точки больше нет)
     if (rooms().setSheetObj) rooms().setSheetObj("el", el.id, () => { const e2 = (core().project.elements || []).find((x) => x.id === el.id); if (!e2) return false; openEditor(e2, { keepView: true }); return true; }, editorOverlay);
     // камеру главного вида двигаем ТОЛЬКО у обычного редактора: накладной висит поверх
@@ -1105,6 +1147,8 @@
     const pool = roomId ? G().elementsInRoom(p, roomId) : p.elements;
     const opts = pool.filter((e) => e.id !== el.id && SW_TARGET_TYPES[e.type] &&
       (el.type !== "zigbee" || (G().zigbeeTarget(e) && G().sameFloor(p, el, e))));
+    // Порядок не зависит от выделения. Лампы остаются на тех же местах при каждом тапе.
+    opts.sort((a,b) => Number(a.type === "socket") - Number(b.type === "socket"));
     const keys = el.swKind === "dimmer" ? 1 : Math.max(1, el.keys || 1);
     const numbers = EP.Plan.Export?.numbered(p) || new Map();
     const tag = e => numbers.get(e.id) || ((TYPES[e.type] || {}).glyph || "?") + " №" + (p.elements.indexOf(e) + 1);
@@ -1123,11 +1167,16 @@
         const fe = (p.elements || []).find((e) => e.id === id);
         return fe ? `<button type="button" class="ep-plan-chip ep-clickable on" data-pe-target="${ki}:${esc(id)}">${esc(tag(fe))} ✓</button>` : "";
       }).join("");
-      rows.push(`<div class="ep-plan-srow">${label}${keys > 1 || manualIds.length > 1 ? ` <span class="ep-plan-dim">(${manualIds.length})</span>` : ""}
-        <button type="button" class="ep-plan-chip ep-clickable ${!hasManual ? "on" : ""}" data-pe-target="${ki}:auto">${G().chainSw(el) || el.type === "zigbee" ? "Снять выбор" : keys > 1 && (ki > 0 || G().allTargetIds(el).length) ? "Снять выбор" : T.swAuto}${!hasManual && auto ? " → " + esc(tag(auto)) : ""}</button>
-        <button type="button" class="ep-plan-chip ep-clickable" data-pe-picktarget="${ki}">${T.swPick}</button>${foreign}
-        ${opts.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${manualIds.indexOf(e.id) >= 0 ? "on" : ""}" data-pe-target="${ki}:${esc(e.id)}">${esc(tag(e))}</button>`).join("")}
-      </div>`);
+      const clear = G().chainSw(el) || el.type === "zigbee" || (keys > 1 && (ki > 0 || G().allTargetIds(el).length));
+      const caption = clear ? "Снять выбор" : "Авто" + (!hasManual && auto ? " → " + esc(tag(auto)) : "");
+      rows.push(`<section class="ep-plan-key">
+        <b>${label} ${manualIds.length || (auto ? "авто" : "0")}</b>
+        <div class="ep-plan-key-actions">
+          <button type="button" class="ep-plan-chip ep-clickable ${!hasManual && auto ? "on" : ""}" data-pe-target="${ki}:auto">${caption}</button>
+          <button type="button" class="ep-plan-chip ep-clickable" data-pe-picktarget="${ki}">${T.swPick}</button>
+        </div>
+        <div class="ep-plan-key-grid">${opts.map((e) => `<button type="button" class="ep-plan-chip ep-clickable ${manualIds.includes(e.id) ? "on" : ""}" aria-pressed="${manualIds.includes(e.id)}" data-pe-target="${ki}:${esc(e.id)}">${esc(tag(e))}</button>`).join("")}${foreign}</div>
+      </section>`);
     }
     if (keys > 1) rows.push('<div class="ep-plan-srow ep-plan-hintrow">Нажми точку в строке нужной клавиши, чтобы перенести её. Повторное нажатие снимает назначение.</div>');
     if (rows.length) rows.push(`<div class="ep-plan-srow ep-plan-hintrow">${T.swMulti}</div>`);
@@ -1330,6 +1379,8 @@
   function applyEditor() {
     const c = core(), el = current(); if (!el) return;
     // только изменённые поля; без правок ✓ просто закрывает (без пустого шага ↶)
+    const dist = $("#ep-pe-distance");
+    if (dist && !dist.reportValidity()) return;
     const off = el.wallId ? dnum("#ep-pe-off") : NaN, h = dnum("#ep-pe-h");
     if (Number.isFinite(off) || Number.isFinite(h)) {
       c.commit();
@@ -1404,7 +1455,21 @@
     // выбрал тип — палитра сворачивается вниз (просьба пользователя: «при выборе
     // хотел чтобы окно скрывалось… сворачивалось в нижнюю часть экрана»), холст
     // свободен для расстановки; вернуть — кнопка ︿ в правом нижнем углу
-    if ((b = t.closest("[data-pe-type]"))) { selectType(b.getAttribute("data-pe-type")); sheetPalette(true); rooms().collapseSheet(); return; }
+    if (t.closest("[data-pe-stars]")) { pickingFavorites = !pickingFavorites; sheetPalette(true); return; }
+    if ((b = t.closest("[data-pe-type]"))) {
+      const k = b.getAttribute("data-pe-type");
+      if (pickingFavorites) {
+        if (favoriteTypes.has(k)) favoriteTypes.delete(k); else favoriteTypes.add(k);
+        b.classList.toggle("on", favoriteTypes.has(k));
+        b.setAttribute("aria-pressed", String(favoriteTypes.has(k)));
+        return;
+      }
+      recentTypes = [k, ...recentTypes.filter(x => x !== k)].slice(0, 3);
+      selectType(k); sheetPalette(true);
+      const sheet = $("#ep-plan-sheet");
+      if (sheet) sheet.scrollTop = 0;
+      rooms().collapseSheet(); return;
+    }
     if ((b = t.closest("[data-pe-pool]"))) { // заготовка из пула — вооружаем её вместо типа
       const i = Number(b.getAttribute("data-pe-pool")) || 0;
       // храним И индекс, И id: если пул успел перезалить очередь (кнопка «В проект квартиры»

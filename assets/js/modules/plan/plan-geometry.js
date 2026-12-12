@@ -217,6 +217,18 @@
   };
 
   // Ось прибора вдоль стены или две координаты свободной точки от внутреннего контура.
+  // Отсчёт от чистовых углов вдоль стены. В модели остаётся расстояние от начала оси.
+  G.mountOrigins = (p, e) => {
+    const w = e.wallId && G.wallById(p, e.wallId);
+    const room = w && w.len && p.rooms.find(r => r.id === w.roomId);
+    const ring = room && G.roomBand(p, room)?.inner;
+    if (!ring || !ring[w.i]) return null;
+    const a = ring[w.i], b = ring[(w.i + 1) % ring.length];
+    const start = G.offsetOnWall(w, a), end = G.offsetOnWall(w, b);
+    if (!(start < end && e.offset >= start && e.offset <= end)) return null;
+    return [{ at: start, sign: 1, arrow: G.dimensionLabel({ a, b, cm: 0 })[0] },
+      { at: end, sign: -1, arrow: G.dimensionLabel({ a: b, b: a, cm: 0 })[0] }];
+  };
   G.mountDimensions = (p, e) => {
     const q = G.elemPoint(p, e);
     if (!q) return [];
