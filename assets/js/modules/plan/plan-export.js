@@ -36,8 +36,22 @@
   // (как S.sym в живой развёртке, plan-unfold.js: не часть модели проекта,
   // сбрасывается между сессиями), крутится ползунком в шторке 📄 перед печатью
   let pdfScale = 1, pdfTextScale = 1, previewZoom = 1, previewEdit = false;
+  let previewRoom = "", previewTimer, strokeScale = 1, allLayers = false, outsideDims = false;
+  let compact = false, controlPage = false;
+  // Один и тот же шрифт при измерении и в svg2pdf.
+  let printFont;
+  function ensurePrintFont() {
+    if (!window.FontFace || !document.fonts) return Promise.resolve();
+    if (!printFont) {
+      const face = new FontFace("EPPlanPrint", "url(/assets/js/vendor/pdf/DejaVuSans.ttf)");
+      document.fonts.add(face);
+      printFont = face.load().catch(() => { printFont = null; });
+    }
+    return printFont;
+  }
   const manualCallouts = new Map();
-  const calloutKey = (p, id) => JSON.stringify([p.id, p.activeFloorId || "", id]);
+  const calloutKey = (p, id) => JSON.stringify([p.id, p.activeFloorId || p.floors?.[0]?.id || "", id,
+    ...(p.roomSheet ? [p.rooms[0].id] : [])]);
   let pdfSymbols = "current", pdfLegend = true, pdfJob = null, pdfModule;
   const SYMBOL_STYLES = { current: "Как на плане", catalog: "Каталог", gost: "ГОСТ", design: "Дизайн", simple: "Простые" };
   const profiles = {
@@ -52,6 +66,9 @@
   function chooseProfile(id) {
     const row = profiles[id]; if (!row) return;
     profile = id;
+    compact = id === "full" || id === "installer";
+    controlPage = compact;
+    previewRoom = "";
     pdfSections = new Set(row[1] ? row[1].split(" ") : SECTIONS.map(s => s.id));
     pdfLegend = true; perRoom = ["installer", "finish", "full"].includes(id);
     Object.assign(flags, { qf: row[2], height: row[3], dims: row[4], cables: row[5], names: true, links: id === "installer" || id === "full", numbers: id === "installer" || id === "finish" });
@@ -80,9 +97,11 @@
     const layers = (p.layers || []).map(l => {
       let visible = l.visible;
       if (l.id === "dims" && flags.dims != null && !extra?.traceSheet) visible = flags.dims;
+      if (l.id === "dims" && (extra?.control || extra?.overview)) visible = false;
       if (l.id === "labels") visible = flags.qf || flags.names;
       if ((profile || flags.cables) && !extra && l.id === "routes") visible = flags.cables || profile === "routes" || profile === "full";
-      if (profile && !extra && l.id === "furn") visible = profile === "client" || profile === "full";
+      if (profile && (!extra || extra.overview) && l.id === "furn") visible = profile === "client" || (profile === "full" && !extra?.overview);
+      if (l.id === "routes" && (extra?.overview || p.roomSheet || extra?.control)) visible = false;
       return Object.assign({}, l, { visible });
     });
     return Object.assign({}, p, { layers });
@@ -101,7 +120,7 @@
   }
   function loadPositions(p) {
     if (stampProject === p) return;
-    stampProject = p; logo = ""; stampOrg = "";
+    previewRoom = ""; stampProject = p; logo = ""; stampOrg = "";
     manualCallouts.clear();
     const saved = p.settings?.printCallouts;
     if (!Array.isArray(saved)) return;
@@ -113,10 +132,14 @@
     }
   }
   function pdfProject(p) {
-    if (flags.numbers || flags.links) {
+    if (flags.numbers || flags.links || controlPage) {
       const tags = numbered(p);
       p = Object.assign({}, p, { printNumbers: flags.numbers ? tags : null,
-        lightTags: flags.links ? tags : null, lightLabels: flags.links ? G().lightLabels(p, tags) : null });
+        lightTags: (flags.links || controlPage) ? tags : null, lightLabels: (flags.links || controlPage) ? G().lightLabels(p, tags) : null });
+    }
+    if (allLayers) {
+      const used = new Set((p.elements || []).map(e => e.layer));
+      p = Object.assign({}, p, { layers:(p.layers || []).map(l => used.has(l.id) ? {...l,visible:true} : l) });
     }
     if (pdfSymbols === "current") return p;
     return Object.assign({}, p, { settings: Object.assign({}, p.settings, { symbolStyle: pdfSymbols, realScale: false }) });
@@ -153,14 +176,32 @@
     }
     return pages;
   }
+  function printWarnings(p) {
+    const hidden = new Set((p.layers || []).filter(l => l.visible === false).map(l => l.id));
+    const excluded = allLayers ? [] : (p.elements || []).filter(e => hidden.has(e.layer));
+    const warnings = [];
+    if (excluded.length) {
+      const layers = [...new Set(excluded.map(e => layerName(p,e.layer)))];
+      warnings.push("На общем плане и листах комнат скрыто точек: " + excluded.length + " (" + layers.join(", ") + ").");
+    }
+    if (perRoom) {
+      const missing = (p.elements || []).filter(e => !roomOfEl(p,e)).length;
+      if (missing) warnings.push("Вне листов комнат: " + missing + ".");
+    }
+    const route = EP.Plan.Routes?.routeStatus?.(p);
+    if (p.routes?.length && route && !["none","ok"].includes(route.code)) warnings.push(route.text);
+    return warnings;
+  }
+  function canOutput(p) {
+    if (EP.Plan.Routes?.routeStatus?.(p)?.code === "busy") { rooms().toast("Дождись завершения пересчёта трасс."); return false; }
+    const warnings = printWarnings(p);
+    return !warnings.length || window.confirm(warnings.join("\n") + "\nПродолжить с текущими данными?");
+  }
   async function downloadPdf() {
     if (pdfJob) { rooms().toast("PDF уже формируется."); return; }
     const p = core().project;
     if (!p || !(p.rooms || []).length || (!sections().size && !pdfLegend && !perRoom)) { rooms().toast("Выбери проект и разделы PDF."); return; }
-    const route = EP.Plan.Routes?.routeStatus?.(p);
-    if (route?.code === "busy") { rooms().toast("Дождись завершения пересчёта трасс."); return; }
-    if (p.routes?.length && route && !["none", "ok"].includes(route.code) &&
-        !window.confirm(route.text + " Сохранить PDF с текущими трассами?")) return;
+    if (!canOutput(p)) return;
     const job = new AbortController(); pdfJob = job;
     const status = (message) => rooms().openSheet(`<div class="ep-plan-srow" role="status">${esc(message)}</div><button type="button" class="ep-plan-tbtn ep-clickable" data-pxp-cancel>Отменить</button>`);
     try {
@@ -168,6 +209,7 @@
       await new Promise((resolve) => setTimeout(resolve, 30));
       // Снимок не даст редактированию проекта во время подготовки изменить документ.
       const snapshot = JSON.parse(JSON.stringify(p)), size = Object.assign({}, pg()), grayscale = mono;
+      await ensurePrintFont();
       const html = sheetHtml(snapshot);
       if (!pdfModule) pdfModule = new Promise((resolve, reject) => {
         const script = document.createElement("script");
@@ -243,7 +285,7 @@
   // друга в одних координатах).
   // Выноски только в печатной копии SVG. Измеряем реальные рамки текста/символов,
   // затем размещаем QF и h вместе. Чужие подписи (комнаты, размеры, мебель) — препятствия.
-  function printCallouts(cv, p, dimensions) {
+  function printCallouts(cv, p, dimensions, extra) {
     const svg = cv.svg;
     if (!svg.getScreenCTM || !svg.getScreenCTM()) return;
     const ns = "http://www.w3.org/2000/svg";
@@ -264,18 +306,22 @@
       } catch (_) { return null; }
     };
     if (!flags.names) svg.querySelectorAll(".ep-plan-name").forEach(n => n.remove());
-    if (!flags.qf) svg.querySelectorAll(".ep-plan-qf").forEach(n => n.remove());
-    if (!flags.height) svg.querySelectorAll(".ep-plan-hlabel").forEach(n => n.remove());
-    const font = 9 * cv.cmPerPx() * pdfTextScale, pad = font * 0.3;
+    if (extra?.control || extra?.overview || !flags.qf) svg.querySelectorAll(".ep-plan-qf").forEach(n => n.remove());
+    if (extra?.control || extra?.overview || !flags.height) svg.querySelectorAll(".ep-plan-hlabel").forEach(n => n.remove());
+    const font = 9 * cv.cmPerPx() * pdfTextScale, pad = font * 0.42;
+    svg.querySelectorAll("text").forEach(n => {
+      n.style.fontFamily = "EPPlanPrint, DejaVu Sans, sans-serif";
+      n.style.fontWeight = "normal";
+    });
     const items = [], nodes = new Map();
     const byId = new Map((p.elements || []).map(e => [e.id, e]));
     svg.querySelectorAll(".ep-plan-el[data-e]").forEach(group => {
       const e = byId.get(group.getAttribute("data-e"));
       const pt = e && G().elemDrawPoint(p, e); if (!pt) return;
       const labels = Array.from(group.querySelectorAll(".ep-plan-qf,.ep-plan-hlabel"));
-      const link = p.lightLabels?.get(e.id);
+      const link = (extra?.control || (flags.links && !extra?.overview && !extra?.traceSheet)) && p.lightLabels?.get(e.id);
       if (link) labels.push(make("text", {}, link));
-      const number = p.printNumbers?.get(e.id) || (link && e.type === "switch" && p.lightTags.get(e.id));
+      const number = extra?.control ? p.lightTags?.get(e.id) : p.printNumbers?.get(e.id) || (link && e.type === "switch" && p.lightTags.get(e.id));
       const dims = dimensions.get(e.id);
       if (dims?.length) labels.push(make("text", {}, dims.map(G().dimensionLabel).join(" ") + " см"));
       if (number) labels.unshift(make("text", {}, number));
@@ -284,7 +330,7 @@
       const g = make("g", { class: "ep-print-callout", "data-for": e.id });
       labels.forEach((label, i) => {
         g.appendChild(make("text", { x: pad, y: pad + font * (1 + i * 1.3),
-          style: `font:${font}px Arial,sans-serif;fill:${color};stroke:none`, "text-anchor": "start" }, label.textContent));
+          style: `font:${font}px EPPlanPrint,DejaVu Sans,sans-serif;fill:${color};stroke:none`, "text-anchor": "start" }, label.textContent));
         label.remove();
       });
       svg.appendChild(g);
@@ -292,25 +338,25 @@
       const w = Math.max(b.w + pad * 2, font * 3), h = font * (labels.length * 1.3) + pad * 2;
       const room = (e.wallId && (p.rooms || []).find(r => r.id === e.wallId.split(":")[0])) || G().roomAt(p, pt);
       const key = calloutKey(p, e.id);
-      items.push({ id: e.id, x: pt.x, y: pt.y, w, h, room: room && room.points, manual: p.roomSheet ? null : manualCallouts.get(key) });
+      items.push({ id: e.id, x: pt.x, y: pt.y, w, h, room: room && room.points, manual: manualCallouts.get(key) });
       g.setAttribute("data-callout-key", key); g.style.touchAction = "none"; g.style.cursor = "move"; g.style.userSelect = "none";
       nodes.set(e.id, { g, color, pt });
     });
     // Размерные числа также участвуют в раскладке. Сохраняем исходную позицию,
     // если свободно; сдвинутый размер получает тонкую линию к исходному месту.
-    svg.querySelectorAll("text.ep-plan-chaintext,text.ep-plan-dim,text.ep-plan-udimtext").forEach((label, index) => {
+    svg.querySelectorAll("text.ep-plan-chaintext,text.ep-plan-dim,text.ep-plan-udimtext,text.ep-plan-furntext,text.ep-plan-furnload").forEach((label, index) => {
       if (label.closest(".ep-plan-el,.ep-plan-panel")) return;
       const old = bbox(label); if (!old || !old.w || !old.h) return;
       const size = (Number(label.getAttribute("font-size")) || 9 * cv.cmPerPx()) * pdfTextScale;
       const id = "dimension-" + index, color = "#475569", g = make("g", { class: "ep-print-callout ep-print-dimension", "data-for": id });
-      g.appendChild(make("text", { x: pad, y: pad + size, style: `font:${size}px Arial,sans-serif;fill:${color};stroke:none` }, label.textContent));
+      g.appendChild(make("text", { x: pad, y: pad + size, style: `font:${size}px EPPlanPrint,DejaVu Sans,sans-serif;fill:${color};stroke:none` }, label.textContent));
       svg.appendChild(g); const b = bbox(g); if (!b) { g.remove(); return; }
       label.remove();
       const pt = { x: old.x + old.w / 2, y: old.y + old.h / 2 }, w = b.w + pad * 2, h = size * 1.3 + pad * 2;
       items.push({ id, x: pt.x, y: pt.y, w, h, home: { x: pt.x - w / 2, y: pt.y - h / 2 } });
       nodes.set(id, { g, color, pt });
     });
-    if (flags.cables) {
+    if (flags.cables && !extra?.overview) {
       const routes = new Map((p.routes || []).map(r => [r.id, r])), seen = new Set();
       svg.querySelectorAll("[data-r] .ep-plan-route").forEach(path => {
         const rt = routes.get(path.closest("[data-r]").getAttribute("data-r"));
@@ -321,7 +367,7 @@
         seen.add(c.id);
         const pt = path.getPointAtLength(path.getTotalLength() / 2), id = "wire-" + c.id;
         const g = make("g", { class: "ep-print-callout", "data-for": id });
-        g.appendChild(make("text", { x: pad, y: pad + font, style: "font:" + font + "px Arial,sans-serif;fill:#222;stroke:none" }, (flags.qf ? c.name + " · " : "") + cable));
+        g.appendChild(make("text", { x: pad, y: pad + font, style: "font:" + font + "px EPPlanPrint,DejaVu Sans,sans-serif;fill:#222;stroke:none" }, (flags.qf ? c.name + " · " : "") + cable));
         svg.appendChild(g); const b = bbox(g); if (!b) { g.remove(); return; }
         items.push({ id, x: pt.x, y: pt.y, w: b.w + pad * 2, h: font * 1.4 + pad * 2 });
         nodes.set(id, { g, color: c.color || "#222", pt });
@@ -330,7 +376,10 @@
     const obstacles = [];
     svg.querySelectorAll("text,.ep-plan-el,.ep-plan-panel").forEach(n => {
       if (n.closest(".ep-print-callout")) return;
-      const b = bbox(n); if (b && b.w && b.h) obstacles.push(b);
+      const b = bbox(n); if (b && b.w && b.h) {
+        const margin = n.tagName === "text" ? b.h * 0.4 : 0;
+        obstacles.push({x:b.x-margin,y:b.y-margin,w:b.w+2*margin,h:b.h+2*margin});
+      }
     });
     const vb = svg.getAttribute("viewBox").split(/\s+/).map(Number);
     const bounds = { x: vb[0], y: vb[1], w: vb[2], h: vb[3] };
@@ -360,10 +409,11 @@
       }
       maxX = Math.max(maxX, box.x + box.w + pad); maxY = Math.max(maxY, bottom + pad);
     });
-    svg.setAttribute("viewBox", `${bounds.x} ${bounds.y} ${maxX - bounds.x} ${maxY - bounds.y}`);
+    svg.setAttribute("viewBox", `${bounds.x} ${bounds.y} ${maxX - bounds.x + font} ${maxY - bounds.y + font}`);
   }
 
   function buildSvg(pRaw, uiExtra) {
+    if (!uiExtra && !pRaw.roomSheet && compact) uiExtra = {overview:true};
     const p = applyPrintLayers(G().floorScoped(pRaw), uiExtra);
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;left:-2000px;top:0;width:1050px;height:700px;";
@@ -379,11 +429,12 @@
     // во flex-контейнере и без явного размера была бы нулевой высоты
     if (cv.wrap) { cv.wrap.style.width = "1050px"; cv.wrap.style.height = "700px"; }
     const bb = G().projectBBox(p);
-    if (bb) cv.fit(bb, 0.07);
+    if (bb) cv.fit(bb, outsideDims ? 0.10 : 0.07);
     // print: печатные пороги детализации и имя линии у каждой точки (см. CFG.lodDimKPrint)
-    EP.Plan.Render.draw(cv, p, Object.assign({ print: true }, { symbolScale: pdfScale }, uiExtra || {}));
+    EP.Plan.Render.draw(cv, p, Object.assign({ print: true }, { symbolScale: pdfScale, outsideDims,
+      showLinks: uiExtra?.control || (flags.links && !uiExtra?.overview && !uiExtra?.traceSheet && !uiExtra?.freeDims) }, uiExtra || {}));
     const dimensions = new Map();
-    if (flags.dims !== false && !uiExtra?.traceSheet) {
+    if ((flags.dims ?? p.layers.some(l => l.id === "dims" && l.visible !== false)) && !uiExtra?.traceSheet && !uiExtra?.control && !uiExtra?.overview) {
       const byId = new Map(p.elements.map(e => [e.id, e]));
       cv.svg.querySelectorAll(".ep-plan-el[data-e]").forEach(node => {
         const e = byId.get(node.getAttribute("data-e"));
@@ -391,7 +442,11 @@
       });
       if (p.roomSheet || uiExtra?.freeDims) freeDimsOverlay(cv, p, dimensions);
     }
-    printCallouts(cv, p, dimensions);
+    printCallouts(cv, p, dimensions, uiExtra);
+    if (strokeScale !== 1) cv.svg.querySelectorAll("[stroke-width]").forEach(n => {
+      const width = Number(n.getAttribute("stroke-width"));
+      if (width > 0) n.setAttribute("stroke-width", width * strokeScale);
+    });
     ["grid", "underlay"].forEach((n) => { const gl = cv.layers[n]; while (gl.firstChild) gl.removeChild(gl.firstChild); });
     // ИСТИННЫЙ МАСШТАБ ЧЕРТЕЖА (признак проф. документа, а не картинки «во всю ширину»):
     // viewBox после fit() — в САНТИМЕТРАХ проекта, поэтому физический размер на бумаге =
@@ -898,6 +953,7 @@
       s += `<rect x="${sp.offset}" y="${yTop}" width="${sp.width}" height="${hgt}" class="unfopen${isWin ? " is-win" : ""}"/>`;
       s += `<text x="${sp.offset + sp.width / 2}" y="${yTop + 12 * kk}" font-size="${10 * kt}" text-anchor="middle" class="unfopent">${esc(EP.Plan.Elements.openingNum ? EP.Plan.Elements.openingNum(p, op) : (meta.glyph || ""))}</text>`;
     });
+    const fixedLabels = [];
     const sorted = els.slice().sort((a, b) => a.offset - b.offset);
     // ШТРОБЫ: откуда физически идёт кабель (потолок/пол) до поста — та же
     // логика, что и в живой развёртке (кнопка «〰 Штробы», S.showChases в
@@ -936,6 +992,7 @@
         if (!c) return;
         const px = c.t * L, py = H - G().panelBottom(p, pn);
         s += `<rect x="${px - box.w / 2}" y="${py - box.h}" width="${box.w}" height="${box.h}" rx="2" class="unfpanel" stroke-width="${1.2 * kk}"/>`;
+        fixedLabels.push({x:px,y:py-box.h/2,hw:box.w/2,hh:box.h/2});
         s += `<text x="${px}" y="${py - box.h / 2}" font-size="${11 * kk}" text-anchor="middle" dominant-baseline="central" class="unfpanelt">Щ</text>`;
       });
     }
@@ -983,6 +1040,29 @@
       }
       if (cc && flags.qf) s += `<text x="${x}" y="${y - 18 * kk}" font-size="${8.5 * kt}" text-anchor="middle" fill="${col}" class="unfqf">${esc(cc.name)}</text>`;
     });
+    // Высоты и отступы печатаются разным кеглем. Учитываем уже размещённые
+    // размеры и щит, а пользовательские координаты оставляем как заданы.
+    const taken = fixedLabels.concat(boxes, lb.qfBoxes, chaseBoxes);
+    function reserveLabel(x,y,num,size,manual,anchor) {
+      const hw = (String(num).length * 0.35 + 0.12) * size, hh = size * 0.75;
+      const free = (cx,cy) => cx-hw >= -pad && cx+hw <= L+pad*0.5 && cy-hh >= -pad && cy+hh <= H+pad*0.9 &&
+        !taken.some(b => Math.abs(cx-b.x) < hw+b.hw && Math.abs(cy-b.y) < hh+b.hh);
+      let cx=x, cy=y;
+      if (!manual && !free(x,y)) {
+        outer: for (let i=1;i<=16;i++) {
+          const step = size * i * 0.5;
+          for (const [dx,dy] of [[0,-1],[0,1],[-1,0],[1,0],[-1,-1],[1,-1],[-1,1],[1,1]]) {
+            if (free(x+dx*step,y+dy*step)) {
+              cx=x+dx*step; cy=y+dy*step;
+              s += `<line x1="${anchor.x}" y1="${anchor.y}" x2="${cx}" y2="${cy}" class="unfdimh"/>`;
+              break outer;
+            }
+          }
+        }
+      }
+      taken.push({x:cx,y:cy,hw,hh});
+      return `<text x="${cx}" y="${cy}" font-size="${size}" text-anchor="middle" dominant-baseline="middle" class="unfdimt">${num}</text>`;
+    }
     // проход 2: размеры/высоты — ПОСЛЕ всех символов, значит визуально ПОВЕРХ них
     sorted.forEach((el, idx) => {
       const x = el.offset, y = H - el.height;
@@ -1001,12 +1081,12 @@
         // обход чужого поста/имени линии, а у короткой выноски — снаружи засечки угла;
         // при ручном сдвиге линии стоит ровно над ней (позиция — без сдвига, прибавляем hy)
         const op = lb.offPos[idx] || { x: (cx0 + x) / 2, y: y - 3 * kk };
-        s += `<text x="${op.x}" y="${op.y + uh}" font-size="${9.5 * kt}" text-anchor="middle" class="unfdimt">${Math.round(Math.abs(x - cx0))}</text>`;
+        s += reserveLabel(op.x,op.y+uh,Math.round(Math.abs(x-cx0)),9.5*kt,!!uh,{x:(x+cx0)/2,y:hy});
       }
       const hl = (ud.lx != null || ud.ly != null)
         ? { x: x + (Number(ud.lx) || 0), y: y + (Number(ud.ly) || 0) }
         : placeHLabel(idx);
-      if (flags.height) s += `<text x="${hl.x}" y="${hl.y}" font-size="${11 * kt}" text-anchor="middle" dominant-baseline="middle" class="unfdimt">${Math.round(el.height)}</text>`;
+      if (flags.height) s += reserveLabel(hl.x,hl.y,Math.round(el.height),11*kt,ud.lx!=null || ud.ly!=null,{x:x+uv,y});
     });
     return s + "</svg>";
   }
@@ -1100,16 +1180,54 @@
     const ps = SC.panelsWithLines(p);
     return ps.length >= 2 ? ps : [null];
   }
+  // Разрезаем по конечным нагрузкам, повторяя общие предки на каждом листе.
+  function schemeParts(tree, limit) {
+    limit = Math.max(1, Math.floor(limit) || 1);
+    const leaves = node => node.children?.length ? node.children.reduce((sum,c)=>sum+leaves(c),0) : 1;
+    const total = leaves(tree), parts = [];
+    for (let first=0; first<total; first+=limit) {
+      let i=0;
+      const take = node => {
+        if (!node.children?.length) {
+          const index = i++;
+          return index >= first && index < first+limit ? {...node} : null;
+        }
+        const children = node.children.map(take).filter(Boolean);
+        if (!children.length) return null;
+        return {...node,children};
+      };
+      parts.push(take(tree));
+    }
+    return parts;
+  }
+  const panelParts = (p,pn) => schemeParts(EP.Plan.Scheme.buildTree(p,pn?.id || null),Math.min(10, Math.max(6, Math.floor(planArea().w / 32))));
   function buildScheme(p) {
     if (!window.ShieldSchemeSVG || !EP.Plan.Scheme || !(p.circuits || []).length) return [];
     const out = [];
-    schemePanels(p).forEach((pn) => { const pg = buildSchemeOne(p, pn); if (pg) out.push(pg); });
+    schemePanels(p).forEach(pn => {
+      const parts = panelParts(p,pn);
+      parts.forEach((tree,i) => {
+        const page = buildSchemeOne(p,pn,tree);
+        if (!page) return;
+        if (parts.length > 1) page.title += " · часть " + (i+1) + " из " + parts.length;
+        out.push(page);
+      });
+    });
     return out;
   }
-  function buildSchemeOne(p, pn) {
+  function buildSchemeOne(p, pn, tree) {
     try {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      window.ShieldSchemeSVG.render(svg, EP.Plan.Scheme.buildTree(p, pn ? pn.id : null));
+      const legend = [];
+      const shorten = node => {
+        if (node.label?.length > 12 && node !== tree) {
+          legend.push((node.id || "Нагрузка") + " — " + node.label);
+          node.label = "[" + legend.length + "]";
+        }
+        (node.children || []).forEach(shorten);
+      };
+      shorten(tree);
+      window.ShieldSchemeSVG.render(svg,tree);
       // render() ставит ТОЛЬКО пиксельные width/height, БЕЗ viewBox (рассчитан на
       // живой просмотр с горизонтальным скроллом при много QF в ряд — трогать
       // общий модуль shield-scheme-svg-v28.js нельзя, им пользуются и живые экраны).
@@ -1121,8 +1239,12 @@
       // .schemebox svg{max-width:100%;height:auto} ниже честно вписывает всю схему.
       const w0 = svg.getAttribute("width"), h0 = svg.getAttribute("height");
       if (w0 && h0) svg.setAttribute("viewBox", `0 0 ${w0} ${h0}`);
+      svg.style.height = "100%";
+      svg.style.maxHeight = "100%";
+      svg.setAttribute("preserveAspectRatio","xMidYMid meet");
       svg.setAttribute("width", "100%");
-      return { title: pn ? `${T.scheme} · ${pn.name}` : T.scheme, body: `<div class="schemebox">${svg.outerHTML}</div>` };
+      return { title: pn ? `${T.scheme} · ${pn.name}` : T.scheme, body: `<div class="schemebox" style="height:${legend.length ? 65 : 100}%">${svg.outerHTML}</div>
+        <div style="font:9pt Arial;columns:2;margin-top:2mm">${legend.map((v,i)=>`<div style="break-inside:avoid">[${i+1}] ${esc(v)}</div>`).join("")}</div>` };
     } catch (e) { return null; }
   }
   // таблица линий (QF) + щит
@@ -1525,11 +1647,14 @@
      поэтому «— N листов» и реальный альбом не могут разойтись. Спецификация строит
      только строки таблицы (SVG там нет), а её данные приходят из мемоизированного
      EP.Plan.Calc.estimateItems — повторный вызов ничего не пересчитывает. */
+  function hasControl(p) {
+    return controlPage && secOn("plan") && (G().floorScoped(p).elements || []).some(e=>e.type === "switch");
+  }
   function albumOutline(p) {
     p = pdfProject(p);
     const n = { title: 1, gen: 0, plan: 0, dims: 0, traces: 0, unfolds: 0, expl: 1, spec: 0, circuits: 0, loads: 0, cablelog: 0, scheme: 0 };
     floorsOf(p).forEach((f) => withFloor(p, f && f.id, () => {
-      n.plan += 1;
+      n.plan += hasControl(p) ? 2 : 1;
       n.dims += usedPointTypes(p).length;
       n.traces += usedTraceLayers(p).length;
       n.unfolds += Math.ceil(unfoldWalls(p).length / UNF_PER_PAGE);
@@ -1544,7 +1669,7 @@
     n.cablelog = pgs(nc, perCableLog());
     n.expl = explPageCount(p);
     n.legend = pdfLegend ? Math.max(1, Math.ceil(legendRows(p).length / perLegend())) : 0;
-    n.scheme = (window.ShieldSchemeSVG && EP.Plan.Scheme && (p.circuits || []).length) ? schemePanels(p).length : 0;
+    n.scheme = (window.ShieldSchemeSVG && EP.Plan.Scheme && (p.circuits || []).length) ? schemePanels(p).reduce((sum,pn)=>sum+panelParts(p,pn).length,0) : 0;
     n.rooms = perRoom ? (p.rooms || []).filter(r => r.points?.length >= 3).length : 0;
     let total = n.legend + n.rooms;
     SECTIONS.forEach((s) => { if (s.id !== "gen" && secOn(s.id)) total += n[s.id] || 0; });
@@ -1572,6 +1697,17 @@
     floorsOf(p).forEach((f) => withFloor(p, f && f.id, () => {
       const suf = f ? " · " + f.name : "";
       if (secOn("plan")) pages.push({ title: T.genplan + suf, body: `<div class="plan">${buildSvg(p)}</div>`, scale: lastPlanScale });
+      if (hasControl(p)) {
+        const floor = G().floorScoped(p);
+        const ids = new Set();
+        for (const e of floor.elements) if (e.type === "switch") {
+          ids.add(e.id); G().allTargetIds(e).forEach(id => ids.add(id));
+        }
+        const sub = {...floor, elements:floor.elements.filter(e=>ids.has(e.id)), routes:[],panels:[]};
+        const svg = withLayers(sub, [...new Set(["labels","light",...sub.elements.map(e=>e.layer)])],
+          () => buildSvg(sub,{control:true,noLod:true,noWallLabels:true}));
+        pages.push({title:"Управление светом · В — выключатель, К — клавиша" + suf, body:`<div class="plan">${svg}</div>`,scale:lastPlanScale});
+      }
       if (perRoom) {
         const floor = G().floorScoped(p);
         for (const room of floor.rooms || []) if (room.points?.length >= 3) {
@@ -1614,6 +1750,7 @@
          5мм остальные), рамка, штамп внизу справа. margin:0 у @page — поля рисуем сами,
          иначе браузерные поля складывались бы с нашими и рамка «плыла» от принтера ---- */
       ${mono ? ".sheet { filter: grayscale(1); }" : ""}
+      @font-face { font-family: EPPlanPrint; src: url("/assets/js/vendor/pdf/DejaVuSans.ttf"); }
       @page { size: ${pdfFormat} landscape; margin: 0; }
       * { box-sizing: border-box; margin: 0; }
       /* ГОСТ-шрифт: узкий наклонный (тип А). Настоящего ГОСТ-шрифта в системе нет —
@@ -1829,6 +1966,7 @@
     // window.open() ОБЯЗАН остаться синхронным, прямо в обработчике клика — иначе
     // блокировщик всплывающих окон режет его (popup разрешён только внутри стека
     // вызовов пользовательского жеста, не из setTimeout).
+    if (!canOutput(p)) return;
     const w = window.open("", "_blank");
     if (!w) { rooms().toast("Разреши всплывающие окна для печати."); return; }
     rooms().toast("Строим PDF…");
@@ -1852,7 +1990,9 @@
   }
   function pdfScalePreview(p) {
     p = pdfProject(p);
-    const plan = buildSvg(p);
+    const room = previewRoom && p.rooms.find(r=>r.id===previewRoom);
+    const plan = room && perRoom ? withFloor(p,room.floorId || p.floors?.[0]?.id,() =>
+      buildSvg(roomCopy(G().floorScoped(p),room))) : buildSvg(p);
     const minPt = Number((plan.match(/data-min-text-pt="([\d.]+)"/) || [])[1]);
     const warning = minPt && minPt < 7 ? `<div class="ep-plan-modehint" role="status">Мелкие выноски: от ${minPt.toFixed(1)} пт на бумаге. Увеличь текст или выбери A3–A0. Для деталей можно оставить отдельные разделы альбома.</div>` : "";
     const card = plan.replace("<svg ", `<svg style="width:${100 * previewZoom}%;max-width:none;height:auto;touch-action:${previewEdit ? "none" : "auto"};user-select:none" `) + (firstUnfoldSample(p) || "");
@@ -1872,6 +2012,13 @@
     return `<div class="ep-plan-srow"><label>Профиль <select data-album-profile><option value="">Свои настройки</option>${Object.entries(profiles).map(([id, v]) => `<option value="${id}" ${profile === id ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label></div>
       <div class="ep-plan-srow"><label><input type="checkbox" data-album-rooms ${checked(perRoom)}> Монтажный лист каждой комнаты без трасс (${(p.rooms || []).filter(r => r.points?.length >= 3).length})</label></div>
       <div class="ep-plan-srow" style="flex-wrap:wrap;gap:12px">${Object.entries(toggles).map(([k, name]) => `<label><input type="checkbox" data-album-flag="${k}" ${checked(flags[k] ?? (p.layers || []).find(l => l.id === k)?.visible !== false)}> ${name}</label>`).join("")}</div>
+      <details><summary>Состав плана и толщина линий</summary>
+      <label><input type="checkbox" data-pdf-opt="all" ${checked(allLayers)}> Включить скрытые слои точек</label><br>
+      <label><input type="checkbox" data-pdf-opt="compact" ${checked(compact)}> Обзор без трасс, высот и размеров</label><br>
+      <label><input type="checkbox" data-pdf-opt="control" ${checked(controlPage)}> Добавить к общему плану лист управления светом</label><br>
+      <label><input type="checkbox" data-pdf-opt="outside" ${checked(outsideDims)}> Вынести размерные цепочки дальше от стен</label><br>
+      <label>Толщина линий <select data-pdf-stroke>${[70,85,100,125,150].map(n=>`<option value="${n}" ${strokeScale===n/100?"selected":""}>${n}%</option>`).join("")}</select></label></details>
+      ${printWarnings(p).map(t=>`<div role="status" class="ep-plan-modehint ep-plan-warnhint">${esc(t)}</div>`).join("")}
       <div class="ep-plan-srow"><label><input type="checkbox" data-album-mono ${checked(mono)}> Чёрно-белая печать</label></div>
       <details><summary>Штамп и логотип</summary><label>Организация <input maxlength="55" data-album-org value="${esc(stampOrg)}" placeholder="${esc(p.org || "Из проекта")}"></label>
       <label style="display:block">Логотип PNG или JPEG <input type="file" accept="image/png,image/jpeg" data-album-logo style="max-width:100%"></label>
@@ -1881,19 +2028,18 @@
   }
   function autoPaper(p) {
     pdfFit = true;
-    const plan = buildSvg(pdfProject(p));
-    const pt = Number((plan.match(/data-min-text-pt="([\d.]+)"/) || [])[1]);
-    if (pt > 0) {
-      const area = planArea(), current = pdfFormat;
-      const vb = (plan.match(/viewBox="([^"]+)"/) || [])[1]?.split(/\s+/).map(Number);
-      if (vb && vb[2] && vb[3]) {
-        const fit = a => Math.min(a.w / vb[2], a.h / vb[3]);
-        for (const f of Object.keys(PAGE)) {
-          pdfFormat = f;
-          if (pt * fit(planArea()) / fit(area) >= 7) break;
-        }
-      } else pdfFormat = current;
+    const doc = new DOMParser().parseFromString(sheetHtml(JSON.parse(JSON.stringify(p))),"text/html");
+    const area = planArea(), current = pdfFormat;
+    const plans = [...doc.querySelectorAll("svg[data-min-text-pt]")].map(svg => ({
+      pt:Number(svg.getAttribute("data-min-text-pt")),
+      vb:svg.getAttribute("viewBox").trim().split(/\s+/).map(Number)
+    })).filter(e => e.pt && e.vb[2] && e.vb[3]);
+    const fit = (a,v) => Math.min(a.w/v[2],a.h/v[3]);
+    if (plans.length) for (const f of Object.keys(PAGE)) {
+      pdfFormat = f;
+      if (plans.every(e=>e.pt*fit(planArea(),e.vb)/fit(area,e.vb) >= 7)) break;
     }
+    else pdfFormat = current;
     sheetPdfScale();
   }
   function showAlbum(p) {
@@ -1905,11 +2051,24 @@
     dlg.innerHTML = '<div style="display:flex;gap:8px;align-items:center;justify-content:center;height:48px"><button aria-label="Предыдущий лист">◀</button><span aria-live="polite"></span><button aria-label="Следующий лист">▶</button><button>Закрыть</button></div><iframe title="Печатный лист" style="border:0;width:100%;height:calc(100% - 52px)"></iframe>';
     document.body.appendChild(dlg); dlg.showModal();
     const [prev, next, close] = dlg.querySelectorAll("button"), frame = dlg.querySelector("iframe");
-    let i = 0;
+    const nav = document.createElement("select"), zoom = document.createElement("button");
+    nav.style.cssText = "min-width:0;max-width:38vw";
+    nav.setAttribute("aria-label","Перейти к листу");
+    pages.forEach((pg,i) => {
+      const o = document.createElement("option"), pt = Number(pg.querySelector("[data-min-text-pt]")?.getAttribute("data-min-text-pt"));
+      o.textContent = (pt && pt < 7 ? "⚠ " + pt + " пт · " : "") + (i+1) + " " + (pg.querySelector("h2")?.textContent || "Титул");
+      nav.appendChild(o);
+    });
+    let i = 0, factor = 1;
+    zoom.textContent = "1×"; zoom.setAttribute("aria-label","Приближение листа");
+    nav.onchange = () => { i = nav.selectedIndex; draw(); };
+    zoom.onclick = () => { factor = factor === 4 ? 1 : factor * 2; zoom.textContent = factor + "×"; draw(); };
+    close.before(nav,zoom);
     function draw() {
+      nav.selectedIndex = i;
       prev.disabled = i === 0; next.disabled = i === pages.length - 1;
       dlg.querySelector("span").textContent = (i + 1) + " / " + pages.length;
-      const z = Math.min(frame.clientWidth / pg().w, frame.clientHeight / pg().h) * 25.4 / 96;
+      const z = factor * Math.min(frame.clientWidth / pg().w, frame.clientHeight / pg().h) * 25.4 / 96;
       frame.srcdoc = "<!doctype html><head>" + doc.head.innerHTML + "</head><body style='background:#202733'><div style='zoom:" + z + ";background:white;width:" + pg().w + "mm'>" + pages[i].outerHTML + "</div></body>";
     }
     prev.onclick = () => { if (i) { i--; draw(); } };
@@ -1926,11 +2085,23 @@
     if (t.matches("[data-album-profile]")) {
       if (t.value) chooseProfile(t.value);
       else {
-        profile = ""; pdfSections = null; perRoom = false; pdfLegend = true;
+        compact = controlPage = false; profile = ""; pdfSections = null; perRoom = false; pdfLegend = true;
         Object.assign(flags, { qf: true, height: true, names: true, dims: null, numbers: false, links: false, cables: false });
       }
     }
-    else if (t.matches("[data-album-rooms]")) perRoom = t.checked;
+    else if (t.matches("[data-pdf-opt]")) {
+      if (t.dataset.pdfOpt === "compact") compact = t.checked;
+      if (t.dataset.pdfOpt === "all") allLayers = t.checked;
+      if (t.dataset.pdfOpt === "outside") outsideDims = t.checked;
+      if (t.dataset.pdfOpt === "control") controlPage = t.checked;
+    }
+    else if (t.matches("[data-pdf-stroke]")) strokeScale = Number(t.value)/100;
+    else if (t.matches("[data-preview-room]")) {
+      previewRoom = t.value;
+      document.getElementById("ep-plan-pdfpreview-box").innerHTML = pdfScalePreview(p);
+      return;
+    }
+    else if (t.matches("[data-album-rooms]")) { perRoom = t.checked; previewRoom = ""; }
     else if (t.matches("[data-album-mono]")) mono = t.checked;
     else if (t.matches("[data-album-flag]")) flags[t.dataset.albumFlag] = t.checked;
     else if (t.matches("[data-album-logo]")) {
@@ -1953,6 +2124,8 @@
     const p = core().project;
     if (!p || !(p.rooms || []).length) { rooms().toast("Нарисуй план — потом лист."); return; }
     loadPositions(p);
+    clearTimeout(previewTimer);
+    if (!printFont) ensurePrintFont().then(() => { if (p === core().project) schedulePreview(); });
     const pct = Math.round(pdfScale * 100);
     const out = albumOutline(p);
     rooms().openSheet(`<div class="ep-plan-srow"><b>📄 Сохранить PDF</b><span class="ep-plan-flex"></span><button type="button" class="ep-plan-mini ep-clickable" data-sheet-fs aria-label="Во весь экран">⛶</button><button type="button" class="ep-plan-mini ep-clickable" data-pxp-close>✕</button></div>
@@ -1975,6 +2148,8 @@
         <b data-pxp-text-val>${Math.round(pdfTextScale * 100)}%</b>
       </div>
       <div class="ep-plan-modehint">Размер текста независим от значков. Выноски сначала размещаются внутри своей комнаты. Включи «Перемещать выноски» и перетащи подпись QF/высоты в предпросмотре: для записи нажми «Сохранить позиции в проекте». Наложение не допускается.</div>
+      ${perRoom ? `<label>Правка выносок <select data-preview-room><option value="">Общий план</option>${p.rooms.map(r=>`<option value="${esc(r.id)}" ${r.id===previewRoom?"selected":""}>${esc(r.name)}</option>`).join("")}</select></label>
+        <div class="ep-plan-modehint">Позиции на листах комнат действуют до смены проекта. В проект сохраняются позиции общего плана.</div>` : ""}
       <button type="button" class="ep-plan-mini ep-clickable" data-pxp-edit-callouts aria-pressed="${previewEdit}">${previewEdit ? "✓ Перемещение включено" : "Перемещать выноски"}</button>
       <button type="button" class="ep-plan-mini ep-clickable" data-pxp-reset-callouts>Вернуть автоматические выноски</button>
       <div class="ep-plan-srow">Формат листа:
@@ -2036,7 +2211,10 @@
     }
     if (!e.target.closest("[data-pxp-reset-callouts]")) return;
     const p = core().project; if (!p) return;
-    for (const key of manualCallouts.keys()) { if (JSON.parse(key)[0] === p.id) manualCallouts.delete(key); }
+    for (const key of manualCallouts.keys()) {
+      const [id,,,room] = JSON.parse(key);
+      if (id === p.id && (room || "") === (perRoom ? previewRoom : "")) manualCallouts.delete(key);
+    }
     const box = document.getElementById("ep-plan-pdfpreview-box"); if (box) box.innerHTML = pdfScalePreview(p);
   });
   document.addEventListener("change", e => {
@@ -2082,26 +2260,33 @@
   };
   document.addEventListener("pointerup", endCalloutDrag, true);
   document.addEventListener("pointercancel", endCalloutDrag, true);
+  function schedulePreview() {
+    clearTimeout(previewTimer);
+    const box = document.getElementById("ep-plan-pdfpreview-box"), p = core().project;
+    if (!box || !p) return;
+    box.setAttribute("aria-busy","true");
+    previewTimer = setTimeout(() => {
+      if (box.isConnected && p === core().project) box.innerHTML = pdfScalePreview(p);
+      box.removeAttribute("aria-busy");
+    }, 140);
+  }
   document.addEventListener("input", (e) => {
     if (!rooms() || !rooms().isActive()) return;
     const t = e.target;
     if (t.hasAttribute && t.hasAttribute("data-pxp-text-scale")) {
       pdfTextScale = Math.max(0.5, Math.min(2.5, (Number(t.value) || 100) / 100));
       const lbl = document.querySelector("[data-pxp-text-val]"); if (lbl) lbl.textContent = Math.round(pdfTextScale * 100) + "%";
-      const box = document.getElementById("ep-plan-pdfpreview-box"), p = core().project;
-      if (box && p) box.innerHTML = pdfScalePreview(p); return;
+      schedulePreview(); return;
     }
     if (!(t.hasAttribute && t.hasAttribute("data-pxp-scale"))) return;
     pdfScale = Math.max(0.2, Math.min(2.2, (Number(t.value) || 100) / 100));
     const lbl = document.querySelector("[data-pxp-scaleval]"); if (lbl) lbl.textContent = Math.round(pdfScale * 100) + "%";
-    const box = document.getElementById("ep-plan-pdfpreview-box");
-    const p = core().project;
-    if (box && p) box.innerHTML = pdfScalePreview(p);
+    schedulePreview();
   });
 
   EP.Plan = EP.Plan || {};
   // genSheetCount экспортирован ради теста: его сходимость (ведомость перечисляет и сами
   // «Общие данные») проявляется только на альбоме длиннее листа ведомости — на обычном
   // тестовом проекте поломку этой арифметики не видно ни по одному другому признаку
-  EP.Plan.Export = { chooseProfile, roomCopy, numbered, downloadPdf, setSymbols, legendRows, print, sheetHtml, counts, SECTIONS, sections, toggleSec, setAllSec, albumOutline, genSheetCount };
+  EP.Plan.Export = { schemeParts, printWarnings, chooseProfile, roomCopy, numbered, downloadPdf, setSymbols, legendRows, print, sheetHtml, counts, SECTIONS, sections, toggleSec, setAllSec, albumOutline, genSheetCount };
 })();

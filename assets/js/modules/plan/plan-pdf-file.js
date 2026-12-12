@@ -69,9 +69,16 @@
         const vectors = Array.from(page.querySelectorAll("svg")).filter((svg) => !svg.parentElement.closest("svg"));
         // Текст/таблицы/штамп — 192 dpi на A4, ограничение памяти для A0.
         const scale = Math.min(2, Math.sqrt(12000000 / (box.width * box.height)));
+        // SVG уже выводится векторно. Не клонируем тысячи его узлов при снимке штампа.
+        const placeholders = vectors.map(svg => {
+          const slot = svg.cloneNode(false), rect = svg.getBoundingClientRect();
+          slot.style.width = rect.width + "px"; slot.style.height = rect.height + "px";
+          slot.style.visibility = "hidden"; svg.replaceWith(slot); return slot;
+        });
         const canvas = await window.html2canvas(page, { scale, backgroundColor: "#ffffff", logging: false,
           windowWidth: Math.ceil(box.width), windowHeight: Math.ceil(box.height), scrollX: 0, scrollY: 0,
-          onclone: (clone) => clone.querySelectorAll("svg").forEach((el) => { el.style.visibility = "hidden"; }) });
+        });
+        placeholders.forEach((slot,index) => slot.replaceWith(vectors[index]));
         check(o.signal);
         if (i) doc.addPage([size.w, size.h], "landscape");
         if (o.mono) {
