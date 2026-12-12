@@ -2279,6 +2279,16 @@
         ${isR ? `<label>${T.width}<input id="ep-pr-rw" type="number" inputmode="numeric" min="30" value="${Math.round(d.w)}" data-draft></label>
         <label>${T.depth}<input id="ep-pr-rh" type="number" inputmode="numeric" min="30" value="${Math.round(d.h)}" data-draft></label>` : ""}
       </div>
+      ${isR ? `<details class="ep-plan-more">
+        <summary>Свет по сетке</summary>
+        <div class="ep-plan-morebody">
+          <div class="ep-plan-srow ep-plan-s2">
+            <label>Рядов<input type="number" inputmode="numeric" min="1" max="10" value="2" data-pr-rows></label>
+            <label>В ряду<input type="number" inputmode="numeric" min="1" max="10" value="2" data-pr-cols></label>
+          </div>
+          <div class="ep-plan-modehint">По центрам равных ячеек от внутренних стен. Без привязки к линии.</div>
+          <button type="button" class="ep-plan-tbtn ep-clickable" data-pr-lightgrid="${id}">Расставить светильники</button>
+        </div></details>` : ""}
       ${isR ? "" : wallLenHtml(room)}
       <div class="ep-plan-srow ep-plan-matrow">${T.wallsLbl}
         ${(EP.Plan.Core.DEFAULTS.materials || []).map((m) => `<button type="button" class="ep-plan-chip ep-clickable ${(room.material || p.settings.wallMaterial) === m ? "on" : ""}" data-pr-mat="${esc(m)}" aria-pressed="${(room.material || p.settings.wallMaterial) === m ? "true" : "false"}">${esc(m)}</button>`).join("")}
@@ -2295,6 +2305,8 @@
             <label>${T.thickProj}<input id="ep-pr-th" type="number" inputmode="numeric" min="4" value="${Math.round(p.settings.wallThickness || 10)}" data-draft></label>
             <div class="ep-plan-modehint">${T.thickProjHint}</div>
           </div>
+          <button type="button" class="ep-plan-tbtn ep-clickable" data-pr-equipped="${id}">Копия с точками и проёмами</button>
+          <div class="ep-plan-modehint">Сохраняются связи внутри комнаты. Линии, трассы, щиты, стояки и фото не копируются.</div>
           <div class="ep-plan-srow ep-plan-sbtns">
             <button type="button" class="ep-plan-tbtn ep-clickable" data-pr-dup="${id}">${T.dup}</button>
             <button type="button" class="ep-plan-tbtn ep-clickable" data-pr-mirror="${id}">${T.mirror}</button>
@@ -3045,16 +3057,78 @@
     R.selectedRoomId = null; closeSheet(); if (R.canvas) R.canvas.setDragHandler(null);
     renderScene(); // ✓ — применить и закрыть вкладку
   }
-  function dupRoom(id) {
-    const c = core(), room = c.project.rooms.find((r) => r.id === id); if (!room) return;
+  function placeLightGrid(room, rows, cols) {
+    const c = core(), p = c.project;
+    if (isLocked() || !room || !p.rooms.includes(room)) return false;
+    const points = G().lightGrid(p,room,rows,cols);
+    if (!points) return false;
     c.commit();
-    const copy = c.model.newRoom(room.points.map((p) => ({ x: p.x, y: p.y })), room.name + " (копия)");
-    copy.height = room.height; copy.zones = (room.zones || []).slice();
-    G().translateRoom(copy, CFG.dupShiftCm, CFG.dupShiftCm);
-    c.project.rooms.push(copy);
+    for (const q of points) {
+      const lamp = c.model.newElement("light", null, 0, room.height || p.settings.ceilingHeight, "light");
+      lamp.floorId = room.floorId;
+      lamp.params = q;
+      p.elements.push(lamp);
+    }
+    c.persist("elem-add");
+    return true;
+  }
+  function duplicateRoom(room, equipped) {
+    const c = core(), p = c.project;
+    if (isLocked() || !room || !p.rooms.includes(room)) return null;
+    const box = G().bbox(room.points);
+    if (!box || !box.w || !box.h) return null;
+    const copy = c.model.newRoom([], room.name + " (копия)");
+    copy.floorId = room.floorId;
+    copy.material = room.material;
+    copy.height = room.height;
+    copy.zones = (room.zones || []).slice();
+    const others = p.rooms.filter(r => G().sameFloor(p,room,r));
+    const gap = CFG.dupShiftCm, xStep = box.w + gap, yStep = box.h + gap;
+    // Ищем рядом на этом этаже, затем гарантированно за его правой границей.
+    const right = Math.max(...others.map(r => G().bbox(r.points)).filter(Boolean).map(b => b.x+b.w));
+    const [dx,dy] = [[xStep,0],[0,yStep],[-xStep,0],[0,-yStep],[right+gap-box.x,0]].find(([x,y]) => {
+      copy.points = room.points.map(q => ({ x: q.x+x, y: q.y+y }));
+      return !others.some(r => G().roomsOverlap(copy,r));
+    });
+    const elements = [], openings = [];
+    if (equipped) {
+      const source = G().elementsInRoom(p,room.id).filter(e => e.type !== "relay" && e.type !== "riser");
+      const ids = new Map(source.map(e => [e.id,c.uid("el")]));
+      const wall = id => id && id.replace(room.id + ":", copy.id + ":");
+      for (const e of source) {
+        const item = c.model.newElement(e.type,wall(e.wallId),e.offset,e.height,e.layer);
+        item.id = ids.get(e.id);
+        item.floorId = copy.floorId;
+        item.params = JSON.parse(JSON.stringify(e.params || {}));
+        if (!e.wallId) { item.params.x += dx; item.params.y += dy; }
+        if (e.type === "zigbee") delete item.params.number;
+        for (const key of ["kind","keys","swKind","entryPost"]) if (e[key] != null) item[key] = e[key];
+        item.chainNext = ids.get(e.chainNext) || null;
+        for (let k=0; k<Math.max(e.keys || 1,(e.targetIds || []).length); k++) {
+          const targets = G().targetIdsOf(e,k).map(t => ids.get(t)).filter(Boolean);
+          if (targets.length) G().setKeyTargets(item,k,targets);
+        }
+        elements.push(item);
+      }
+      for (const op of p.openings) if (String(op.wallId).startsWith(room.id + ":")) {
+        openings.push({ ...op, id: c.uid("op"), wallId: wall(op.wallId), floorId: copy.floorId });
+      }
+    }
+    c.commit();
+    p.rooms.push(copy);
+    p.elements.push(...elements);
+    p.openings.push(...openings);
     c.persist("room-dup");
+    return copy;
+  }
+  function dupRoom(id, equipped) {
+    const p = core().project;
+    const copy = duplicateRoom(p.rooms.find(r => r.id === id), equipped);
+    if (!copy) return;
     R.selectedRoomId = copy.id;
+    if (R.canvas) R.canvas.fit(G().projectBBox(p));
     sheetRoom(copy);
+    renderScene();
   }
   function mirrorRoom(id) {
     const c = core(), room = c.project.rooms.find((r) => r.id === id); if (!room) return;
@@ -3496,6 +3570,19 @@
       if (EP.Plan.Unfold) EP.Plan.Unfold.open(rid + ":0", true);
       return;
     }
+    if ((el = t.closest("[data-pr-equipped], [data-pr-lightgrid], [data-pr-dup]"))) {
+      if (isLocked()) return;
+      if (draftCapture(sheet()).size) return flash("Сначала примени изменения комнаты.");
+      if (el.hasAttribute("data-pr-equipped")) return dupRoom(el.getAttribute("data-pr-equipped"),true);
+      if (el.hasAttribute("data-pr-lightgrid")) {
+        const room = core().project.rooms.find(r => r.id === el.getAttribute("data-pr-lightgrid"));
+        const rows = Number(sheet().querySelector("[data-pr-rows]").value);
+        const cols = Number(sheet().querySelector("[data-pr-cols]").value);
+        if (!placeLightGrid(room,rows,cols)) return flash("Проверь целые числа от 1 до 10 и свободное место. Сетка не добавлена.");
+        closeSheet(); renderScene(); flash("Добавлено светильников: " + rows*cols);
+        return;
+      }
+    }
     if ((el = t.closest("[data-pr-dup]"))) return dupRoom(el.getAttribute("data-pr-dup"));
     if ((el = t.closest("[data-pr-mirror]"))) return mirrorRoom(el.getAttribute("data-pr-mirror"));
     if ((el = t.closest("[data-pr-delroom]"))) return delRoom(el.getAttribute("data-pr-delroom"));
@@ -3761,7 +3848,7 @@
     attach, detach, setActive, setMode, renderScene, T, CFG, gestureBusy,
     // общий доступ для модулей слоёв 2-6
     openSheet, closeSheet, overlaySheet, closeOverlaySheet, overlayOpen, toast, flash, lastFlash: () => R.lastFlash || "", ensureVisibleAboveSheet, toggleSheetFullscreen, sheetRoom,
-    resizeRoomRect, applyRoom, setSheetObj, refreshSheetObj, draftDirty, fitTargetView, boxOf,
+    duplicateRoom, placeLightGrid, resizeRoomRect, applyRoom, setSheetObj, refreshSheetObj, draftDirty, fitTargetView, boxOf,
     draft: { stamp: draftStamp, capture: draftCapture, restore: draftRestore, scope: draftScope, key: draftKey, putForm },
     sheetObjInfo: () => ({ sheet: R.sheetObj ? { kind: R.sheetObj.kind, id: R.sheetObj.id } : null, overlay: R.overlayObj ? { kind: R.overlayObj.kind, id: R.overlayObj.id } : null }),
     collapseSheet, expandSheet, toggleSheetCollapsed, placeSheetBtn, enableOpeningDrag,
