@@ -942,10 +942,16 @@
     if (!p0) return null;
     const roomId = el.wallId ? String(el.wallId).split(":")[0] : null;
     const pool = roomId ? G.elementsInRoom(project, roomId) : (project.elements || []);
+    // Чужое ручное назначение, в том числе реле или датчика, важнее автоподбора.
+    const taken = new Set();
+    if (el.type === "switch") for (const other of project.elements || []) {
+      if (other !== el) for (const id of G.allTargetIds(other)) taken.add(id);
+    }
     let best = null;
     pool.forEach((e) => {
       if (!roomId && !G.sameFloor(project, el, e)) return;
       if (e.id === el.id || e.circuitId !== el.circuitId || (e.type !== "light" && e.type !== "output")) return;
+      if (taken.has(e.id) || G.isLv(e) || (e.type === "output" && e.layer !== "light")) return;
       const pe = G.elemDrawPoint(project, e);
       if (!pe) return;
       const d = G.dist(p0, pe);

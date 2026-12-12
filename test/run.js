@@ -9841,6 +9841,25 @@ test("фото: deleteProject чистит кэш фото своего прое
       RT.build({ silent: true });
       return { P, sw, l1, l2, l3, j };
     };
+    test("автосвет: трасса совпадает с карточкой, ручные цели и распайки сохраняются", () => {
+      for (const box of [false, true]) {
+        const { P, sw, j } = lampRoom(1, box);
+        sw.targetIds = []; sw.targetId = null;
+        const lamp = G.switchTarget(P, sw, 0);
+        RT.build({ silent: true });
+        const path = P.routes.find(r => r.fromId === lamp.id);
+        eq(path.toId, box ? j.id : sw.id);
+        eq(RT.controlIssues(P).length, 0);
+        eq(G.allTargetIds(sw).length, 0);
+        path.toId = P.panels[0].id;
+        ok(RT.controlIssues(P).includes(lamp.id));
+        const other = { ...sw, id: "second" };
+        P.elements.push(other);
+        ok(RT.controlIssues(P).includes(sw.id));
+        other.targetIds = [[lamp.id]];
+        ok(G.switchTarget(P, sw, 0).id !== lamp.id);
+      }
+    });
     test("распайка на линии света: светильники — из коробки, выключатель — спуском в неё", () => {
       const { P, sw, l1, l2, l3, j } = lampRoom(2, true);
       const rs = P.routes.find((r) => r.fromId === sw.id);
